@@ -1,10 +1,11 @@
-"""Disponibilité des ampoules et alerte « aucun proxy Bluetooth disponible ».
+"""Ampoules muettes et alerte « aucun proxy Bluetooth disponible ».
 
-- Une ampoule qui ne répond pas à UNRESPONSIVE_AFTER lectures de suite devient « Indisponible » (comme une
-  entité Zigbee), et redevient disponible à la première réponse. Pas d'alerte pour ce cas.
-- Si Home Assistant n'a plus aucun adaptateur ni proxy Bluetooth connectable, une alerte (Paramètres →
-  Réparations) est créée après UNRESPONSIVE_AFTER lectures, et les ampoules deviennent indisponibles.
-  L'alerte n'est pas conservée au redémarrage (is_persistent=False) et disparaît dès qu'une lecture réussit.
+- Une ampoule qui ne répond pas à UNRESPONSIVE_AFTER lectures de suite est signalée par une alerte
+  (Paramètres → Réparations), effacée à sa première réponse. Son entité light reste disponible : Home
+  Assistant n'envoie aucune commande à une entité indisponible (issue #1).
+- Si Home Assistant n'a plus aucun adaptateur ni proxy Bluetooth connectable, une alerte est créée après
+  UNRESPONSIVE_AFTER lectures.
+Les alertes ne sont pas conservées au redémarrage (is_persistent=False).
 """
 from __future__ import annotations
 
@@ -16,9 +17,10 @@ from .const import DOMAIN, STATE_POLL_S, UNRESPONSIVE_AFTER
 
 
 class ResponseTracker:
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, names: dict[int, str]) -> None:
         self.hass = hass
         self.entry = entry
+        self.names = names
         self._misses: dict[int, int] = {}
         self._proxy_failures = 0
 
@@ -26,15 +28,28 @@ class ResponseTracker:
         return f"proxies_unreachable_{self.entry.entry_id}"
 
     def unresponsive(self) -> set[int]:
-        """Ampoules à afficher comme indisponibles."""
+        """Ampoules muettes depuis UNRESPONSIVE_AFTER lectures."""
         return {u for u, n in self._misses.items() if n >= UNRESPONSIVE_AFTER}
 
-    def _count(self, result: dict[int, int | None]) -> None:
+    def _bulb_issue(self, unicast: int) -> str:
+        return f"unresponsive_{self.entry.entry_id}_{unicast:04x}"
+
+    def _count(self, result: dict[int, int | None], alert: bool = True) -> None:
         for unicast, value in result.items():
-            if value is None:
-                self._misses[unicast] = self._misses.get(unicast, 0) + 1
-            else:
-                self._misses.pop(unicast, None)
+            if value is not None:
+                if self._misses.pop(unicast, 0) >= UNRESPONSIVE_AFTER:
+                    ir.async_delete_issue(self.hass, DOMAIN, self._bulb_issue(unicast))
+                continue
+            self._misses[unicast] = self._misses.get(unicast, 0) + 1
+            if alert and self._misses[unicast] == UNRESPONSIVE_AFTER:
+                name = self.names.get(unicast, f"0x{unicast:04X}")
+                ir.async_create_issue(
+                    self.hass, DOMAIN, self._bulb_issue(unicast),
+                    is_fixable=False, is_persistent=False, severity=ir.IssueSeverity.WARNING,
+                    translation_key="bulb_unresponsive",
+                    translation_placeholders={"name": name, "address": f"0x{unicast:04X}",
+                                              "minutes": str(round(UNRESPONSIVE_AFTER * STATE_POLL_S / 60))},
+                )
 
     @callback
     def poll_ok(self, result: dict[int, int | None]) -> None:
@@ -47,7 +62,8 @@ class ResponseTracker:
     def poll_failed(self, unicasts: list[int], error: Exception, bluetooth_available: bool) -> None:
         """Lecture impossible : aucune ampoule n'a répondu. Alerte seulement si le Bluetooth de HA a disparu
         (sinon, ce sont les nœuds mesh qui sont injoignables, ex. ampoule éteinte qui était le seul proxy)."""
-        self._count({u: None for u in unicasts})
+        # Plus de Bluetooth du tout : seule l'alerte « aucun proxy » est utile, pas une par ampoule.
+        self._count({u: None for u in unicasts}, alert=bluetooth_available)
         if bluetooth_available:
             self._proxy_failures = 0
             ir.async_delete_issue(self.hass, DOMAIN, self._proxy_issue())

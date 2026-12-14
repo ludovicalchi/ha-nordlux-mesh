@@ -17,6 +17,14 @@ CONF_HOUSE = "house"
 DEFAULT_SRC = 0x7F10
 # Déconnexion du proxy après N s d'inactivité (les proxys ESPHome ont peu de connexions).
 IDLE_DISCONNECT_S = 30
+# Commandes émises à moins de BATCH_WINDOW_S d'intervalle (toutes les lampes d'un groupe Home Assistant)
+# envoyées ensemble, puis leurs réponses attendues ensemble.
+BATCH_WINDOW_S = 0.05
+# Renvois d'une commande à une ampoule qui n'a pas répondu (même TID : une copie déjà reçue est ignorée).
+# Le relais par l'ampoule proxy perd des messages (issue #1).
+COMMAND_RETRIES = 2
+# Nouvelle demande d'état aux ampoules muettes lors d'une lecture.
+READ_RETRIES = 1
 # Le SEQ est réservé par blocs : on enregistre la borne haute avant de l'atteindre, et on
 # repart de cette borne au démarrage, pour ne jamais réutiliser un SEQ après un redémarrage.
 SEQ_BLOCK = 64

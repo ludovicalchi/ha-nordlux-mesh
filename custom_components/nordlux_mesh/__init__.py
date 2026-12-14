@@ -5,11 +5,14 @@ import logging
 import time
 from datetime import timedelta
 
+import voluptuous as vol
+
 from homeassistant.components import bluetooth, persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
@@ -27,6 +30,29 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.LIGHT, Platform.SENSOR, Platform.UPDATE]
 
 type NordluxConfigEntry = ConfigEntry[NordluxMeshHub]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+SNIFF_SCHEMA = vol.Schema({
+    vol.Optional("duration", default=30): vol.All(vol.Coerce(float), vol.Range(min=1, max=120)),
+})
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Action de diagnostic nordlux_mesh.sniff (reprise du fork ljndk/nordlux-mesh)."""
+
+    async def _sniff(call: ServiceCall) -> ServiceResponse:
+        entries = hass.config_entries.async_loaded_entries(DOMAIN)
+        if not entries:
+            raise HomeAssistantError("Intégration Nordlux non configurée")
+        duration = call.data["duration"]
+        hub: NordluxMeshHub = entries[0].runtime_data
+        messages = await hub.run(lambda link: link.sniff(duration), needed=4)
+        _LOGGER.info("Écoute du trafic mesh (%d messages) : %s", len(messages), messages)
+        return {"count": len(messages), "messages": messages}
+
+    hass.services.async_register(DOMAIN, "sniff", _sniff, schema=SNIFF_SCHEMA,
+                                 supports_response=SupportsResponse.ONLY)
+    return True
 
 
 def _configured_ids(entry: ConfigEntry) -> set[str]:
@@ -78,7 +104,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NordluxConfigEntry) -> b
     except ValueError:
         names = {}
     async_clear_issues(hass, entry.entry_id)
-    tracker = ResponseTracker(hass, entry)
+    tracker = ResponseTracker(hass, entry, names)
 
     # Lecture périodique de l'état réel (Light CTL Get) de toutes les ampoules, sur une seule connexion.
     def _bootloader(adv: dict) -> set[int]:

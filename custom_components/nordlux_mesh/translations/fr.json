@@ -147,6 +147,10 @@
     "bulb_in_bootloader_no_credentials": {
       "title": "Nordlux : « {name} » est bloquée en mode mise à jour",
       "description": "L'ampoule « {name} » ({address}) annonce son bootloader de mise à jour au lieu de son firmware normal : une mise à jour précédente a été interrompue. L'ampoule reste donc éteinte et ne répond plus.\n\nPour la réparer, le firmware doit être téléchargé depuis le compte Nordlux : enregistrez d'abord vos identifiants dans Configurer → « Mises à jour du firmware (compte Nordlux) », puis, une minute plus tard environ, cliquez sur « Installer » dans l'entité « Firmware » de l'ampoule.\n\nCette alerte disparaît dès que l'ampoule revient en fonctionnement normal."
+    },
+    "bulb_unresponsive": {
+      "title": "Nordlux : « {name} » ne répond plus",
+      "description": "L'ampoule « {name} » ({address}) ne répond plus aux lectures d'état depuis environ {minutes} minutes. Son entité reste disponible, avec le dernier état connu, pour que les commandes lui soient toujours envoyées.\n\nCauses possibles : coupée à l'interrupteur, hors de portée des autres ampoules et du proxy Bluetooth, ou réinitialisée ou ajoutée à un autre réseau.\n\nCette alerte disparaît dès que l'ampoule répond de nouveau."
     }
   },
   "entity": {
@@ -169,6 +173,18 @@
     "update": {
       "firmware": {
         "name": "Firmware"
+      }
+    }
+  },
+  "services": {
+    "sniff": {
+      "name": "Écouter le trafic mesh",
+      "description": "Diagnostic : relaie pendant un temps tous les messages mesh entendus par l'ampoule connectée, et décode ceux chiffrés avec les clés de ce réseau (source, destination, TTL, numéro de séquence, opcode). À lancer pendant qu'on pilote les ampoules depuis l'app Nordlux, pour voir ce qu'elle envoie.",
+      "fields": {
+        "duration": {
+          "name": "Durée",
+          "description": "Durée d'écoute, en secondes."
+        }
       }
     }
   }

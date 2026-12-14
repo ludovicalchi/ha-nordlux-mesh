@@ -5,6 +5,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from typing import Any
 
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
@@ -17,13 +18,19 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
 from .const import (
-    CONF_APPKEY, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY, CONF_PROXIES, CONF_SRC, DOMAIN,
-    IDLE_DISCONNECT_S, SEQ_BLOCK, STORAGE_VERSION,
+    BATCH_WINDOW_S, COMMAND_RETRIES, CONF_APPKEY, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY,
+    CONF_PROXIES, CONF_SRC, DOMAIN, IDLE_DISCONNECT_S, READ_RETRIES, SEQ_BLOCK, STORAGE_VERSION,
 )
-from .mesh import PROXY_SERVICE, MeshNetwork, ProxyLink
+from .mesh import (
+    OP_CTL_GET, OP_CTL_STATUS, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink, status_matches,
+)
 from .nxadd import NX_COMPANY, parse_nx_mfr
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _addrs(unicasts) -> str:
+    return ", ".join(f"0x{u:04X}" for u in sorted(unicasts))
 
 
 def parse_devices(text: str) -> list[tuple[str, int]]:
@@ -98,6 +105,28 @@ async def async_remove_light(hass: HomeAssistant, entry: ConfigEntry, unicast: i
     }, reset_error
 
 
+Builder = Callable[[ProxyLink], bytes]
+
+
+@dataclass
+class _Command:
+    """Commande en attente d'envoi : messages d'une ampoule, construits une seule fois (TID conservé)."""
+    cid: int
+    dst: int
+    builders: list[Builder]
+    fut: asyncio.Future
+    payloads: list[bytes] | None = field(default=None)
+
+
+def interleave(commands: list[_Command]) -> list[tuple[int, bytes]]:
+    """Ordre étape par étape : chaque ampoule reçoit son 1er message, puis chacune son 2e… Les ampoules
+    changent ainsi ensemble plutôt que l'une après l'autre (idée reprise du fork ljndk/nordlux-mesh)."""
+    out: list[tuple[int, bytes]] = []
+    for step in range(max((len(c.payloads or ()) for c in commands), default=0)):
+        out.extend((c.dst, c.payloads[step]) for c in commands if c.payloads and step < len(c.payloads))
+    return out
+
+
 class NordluxMeshHub:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
@@ -113,6 +142,11 @@ class NordluxMeshHub:
         self.coordinator: Any = None  # DataUpdateCoordinator de l'état réel, créé dans __init__.py
         self.last_seen: dict[int, Any] = {}  # adresse unicast -> datetime de la dernière réponse
         self.ota_running: set[int] = set()  # ampoules en cours de flashage (pas d'alerte « mode mise à jour »)
+        # Commandes regroupées (async_command) ; seule la plus récente de chaque ampoule est envoyée.
+        self._pending: list[_Command] = []
+        self._flush_task: asyncio.Task | None = None
+        self._command_id = 0
+        self._latest: dict[int, int] = {}
 
     async def async_setup(self) -> None:
         data = await self._store.async_load() or {}
@@ -177,10 +211,91 @@ class NordluxMeshHub:
             yield
 
     async def async_read_lightness(self, unicasts: list[int]) -> dict[int, int | None]:
-        """Luminosité réelle (%) de chaque ampoule, sur une seule connexion ; None si pas de réponse."""
+        """Luminosité réelle (%) de chaque ampoule ; None si pas de réponse.
+
+        Toutes les ampoules sont interrogées d'un coup et les réponses attendues ensemble ; les muettes sont
+        interrogées encore READ_RETRIES fois."""
         async def _read(link: ProxyLink) -> dict[int, int | None]:
-            return {u: await link.nx_read_lightness(u) for u in unicasts}
-        return await self.run(_read, needed=4 + 2 * len(unicasts))
+            got: dict[int, bytes] = {}
+            todo = list(unicasts)
+            for attempt in range(1 + READ_RETRIES):
+                replies, _ = await link.send_many([(u, OP_CTL_GET) for u in todo], OP_CTL_STATUS,
+                                                  {u: 1 for u in todo})
+                got.update({u: r[0] for u, r in replies.items()})
+                todo = [u for u in todo if u not in got]
+                if not todo:
+                    break
+                _LOGGER.debug("Lecture : pas de réponse de %s (essai %d)", _addrs(todo), attempt + 1)
+            return {u: (int.from_bytes(got[u][0:2], "little") if u in got and len(got[u]) >= 4 else None)
+                    for u in unicasts}
+        return await self.run(_read, needed=4 + (1 + READ_RETRIES) * len(unicasts))
+
+    async def async_command(self, dst: int, builders: list[Builder]) -> bytes | None:
+        """Envoie les messages `builders` à l'ampoule `dst` ; renvoie son dernier Light CTL Status (None sans
+        réponse, ou si une commande plus récente pour la même ampoule l'a remplacée avant l'envoi).
+
+        Les commandes émises à moins de BATCH_WINDOW_S d'intervalle sont écrites à la suite, puis leurs
+        réponses attendues ensemble. Une ampoule qui ne répond pas reçoit ses messages encore
+        COMMAND_RETRIES fois, avec les mêmes TID."""
+        self._command_id += 1
+        self._latest[dst] = self._command_id
+        fut: asyncio.Future = self.hass.loop.create_future()
+        self._pending.append(_Command(self._command_id, dst, list(builders), fut))
+        if self._flush_task is None:
+            self._flush_task = self.hass.async_create_background_task(self._flush(), f"{DOMAIN} commandes")
+        return await fut
+
+    async def _flush(self) -> None:
+        await asyncio.sleep(BATCH_WINDOW_S)
+        batch, self._pending, self._flush_task = self._pending, [], None
+
+        def live() -> list[_Command]:
+            # Décidé une fois le lien obtenu : une commande remplacée entre-temps n'est plus envoyée.
+            return [c for c in batch if self._latest.get(c.dst) == c.cid and not c.fut.done()]
+
+        async def _send(link: ProxyLink) -> dict[int, bytes]:
+            commands = live()
+            if not commands:
+                return {}
+            for c in commands:
+                if c.payloads is None:
+                    c.payloads = [build(link) for build in c.builders]
+            reused = link.connected  # lien déjà ouvert : il peut ne plus relayer (NoReplyError)
+            got: dict[int, bytes] = {}
+            heard = False
+            todo = commands
+            for attempt in range(1 + COMMAND_RETRIES):
+                # Une ampoule est servie quand un de ses statuts montre son dernier message appliqué : un
+                # statut seul ne suffit pas (celui d'« allumer » quand la luminosité qui suivait s'est perdue).
+                accept = {c.dst: (lambda st, last=c.payloads[-1]: status_matches(last, st)) for c in todo}
+                replies, h = await link.send_many(interleave(todo), OP_CTL_STATUS, {c.dst: 1 for c in todo},
+                                                  accept=accept)
+                heard = heard or h
+                for u, r in replies.items():
+                    got[u] = next((st for st in reversed(r) if accept[u](st)), r[-1])
+                todo = [c for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
+                if not todo:
+                    break
+                if attempt < COMMAND_RETRIES:
+                    _LOGGER.debug("Pas de statut confirmant la commande de %s : nouvel envoi", _addrs(c.dst for c in todo))
+            if not heard and reused:
+                raise NoReplyError("aucune ampoule n'a répondu, lien proxy probablement périmé")
+            if todo:
+                _LOGGER.info("Ampoule(s) %s : commande non confirmée après %d envois", _addrs(c.dst for c in todo),
+                             1 + COMMAND_RETRIES)
+            return got
+
+        needed = 4 + (1 + COMMAND_RETRIES) * sum(len(c.builders) for c in batch)
+        try:
+            got = await self.run(_send, needed=needed)
+        except Exception as err:  # noqa: BLE001
+            for c in batch:
+                if not c.fut.done():
+                    c.fut.set_exception(err)
+            return
+        for c in batch:
+            if not c.fut.done():
+                c.fut.set_result(got.get(c.dst))
 
     async def run(self, action: Callable[[ProxyLink], Awaitable[Any]], needed: int = 8) -> Any:
         """Exécute une commande sur le lien proxy (une seule à la fois, une nouvelle tentative).
@@ -221,5 +336,12 @@ class NordluxMeshHub:
 
     async def async_close(self) -> None:
         self._cancel_idle()
+        if self._flush_task is not None:
+            self._flush_task.cancel()
+            self._flush_task = None
+        for c in self._pending:
+            if not c.fut.done():
+                c.fut.set_exception(HomeAssistantError("Intégration Nordlux déchargée"))
+        self._pending = []
         if self.link:
             await self.link.close(clear_cache=True)

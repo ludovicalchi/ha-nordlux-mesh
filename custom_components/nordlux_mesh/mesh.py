@@ -32,6 +32,17 @@ NX_TEMP_OFF = 15000
 # Opcode vendeur 0xE1, société 0x1111 (modèle 0x3333), données 0A 00 = réinitialisation
 NX_RESET_ACCESS = bytes([0xE1, 0x11, 0x11, 0x0A, 0x00])
 
+# Écart entre deux écritures successives sur le proxy : sans réponse, les écritures n'ont aucun contrôle de
+# flux à travers un proxy ESPHome, et l'ampoule proxy relaie les messages un par un.
+WRITE_GAP_S = 0.05
+# Les ampoules répondent l'une après l'autre, à environ 0,33 s d'intervalle (constaté par le fork
+# ljndk/nordlux-mesh le 05/12/2026) : l'attente des réponses grandit avec leur nombre.
+REPLY_SPACING_S = 0.4
+
+
+class NoReplyError(Exception):
+    """Aucune ampoule n'a répondu sur un lien déjà ouvert : il paraît ouvert mais ne relaie plus rien."""
+
 
 # ------------------------------------------------------------------ crypto
 def _cmac(key: bytes, msg: bytes) -> bytes:
@@ -126,6 +137,18 @@ class MeshNetwork:
     def proxy_cfg_pdu(self, payload: bytes) -> bytes:
         return b"\x02" + self._net(1, 0, 0x0000, payload, self._seq_alloc(), proxy=True)
 
+    def header(self, pdu: bytes) -> tuple[int, int, int] | None:
+        """(TTL, SEQ, source) d'un PDU réseau de ce réseau, sans le déchiffrer (diagnostic). Un message
+        relayé garde sa source et son SEQ ; son TTL baisse d'un cran à chaque relais."""
+        if not pdu or (pdu[0] & 0x3F) not in (0x00, 0x02):
+            return None
+        body = pdu[1:]
+        if len(body) < 14 or (body[0] & 0x7F) != self.nid:
+            return None
+        iv = self.iv if (body[0] >> 7) == (self.iv & 1) else self.iv - 1
+        hdr = _xor(body[1:7], aes_ecb(self.pk, b"\x00" * 5 + iv.to_bytes(4, "big") + body[7:14])[:6])
+        return hdr[0] & 0x7F, int.from_bytes(hdr[1:4], "big"), int.from_bytes(hdr[4:6], "big")
+
     def decode(self, pdu: bytes) -> tuple[str, int | None, int | None, bytes] | None:
         """Renvoie (type, src, dst, données) : type parmi beacon, proxycfg, control, access, …"""
         if not pdu:
@@ -161,6 +184,30 @@ class MeshNetwork:
             return None
 
 
+def status_matches(access: bytes, status: bytes) -> bool:
+    """Le Light CTL Status `status` confirme-t-il la commande `access` ?
+
+    La réponse des ampoules à un Light CTL Set « Nordlux » est l'écho des valeurs envoyées (lightness et
+    température), pas l'état réel : allumer (0, 10000) répond 0000 1027 (constaté le 14/12/2026 sur Candle
+    DIM fw 27.3 et E27 SMD fw 10). Cet écho confirme la commande. En secours, l'état réel : luminosité cible
+    si une transition est en cours (statut long), sinon présente ; allumer > 0, éteindre 0, luminosité à 2 %
+    près."""
+    if access[:2] != OP_CTL_SET or len(access) < 6 or len(status) < 2:
+        return True
+    if len(status) >= 4:
+        if status[0:4] == access[2:6]:
+            return True
+        if int.from_bytes(status[2:4], "little") in (NX_TEMP_ON, NX_TEMP_OFF):
+            return False  # écho d'une autre commande marche/arrêt, pas un état réel
+    lightness = int.from_bytes(status[4:6] if len(status) >= 8 else status[0:2], "little")
+    temperature = int.from_bytes(access[4:6], "little")
+    if temperature == NX_TEMP_OFF:
+        return lightness == 0
+    if temperature == NX_TEMP_ON:
+        return lightness > 0
+    return abs(lightness - int.from_bytes(access[2:4], "little")) <= 2
+
+
 def nx_ctl_access(lightness_pct: int, temperature: int, transition: int, tid: int, delay_steps: int = 1) -> bytes:
     """Light CTL Set au format de l'app Nordlux (lightness = %, temp = code ou 800 + teinte %)."""
     return (OP_CTL_SET + lightness_pct.to_bytes(2, "little") + temperature.to_bytes(2, "little")
@@ -194,7 +241,7 @@ class ProxyLink:
         self._queue = asyncio.Queue()
         client = await self._connect()
         try:
-            await client.start_notify(PROXY_OUT, lambda _h, d: self._queue.put_nowait(bytes(d)))
+            await client.start_notify(PROXY_OUT, self._on_notify)
             self._client = client
             await self._drain(1.0)  # balise réseau éventuelle -> IV index
             # Filtre : liste d'autorisation contenant notre adresse (+ adresses demandées)
@@ -241,6 +288,15 @@ class ProxyLink:
                     self.net.iv = iv
         return r
 
+    def _on_notify(self, _handle, data) -> None:
+        self._queue.put_nowait(bytes(data))
+
+    def _discard_pending(self) -> None:
+        """Jette les réponses restées dans la file (réponse tardive à une commande précédente), pour qu'elles
+        ne soient pas prises pour la réponse à la suivante. Les balises réseau sont quand même traitées."""
+        while not self._queue.empty():
+            self._handle(self._queue.get_nowait())
+
     async def _drain(self, timeout: float) -> None:
         end = time.monotonic() + timeout
         while (left := end - time.monotonic()) > 0:
@@ -253,6 +309,8 @@ class ProxyLink:
     async def send(self, dst: int, access: bytes, expect: bytes | None = None, timeout: float = 3.0) -> bytes | None:
         """Envoie un message d'accès ; si `expect` (opcode de statut) est donné, attend la réponse."""
         await self.open()
+        self._discard_pending()
+        _LOGGER.debug("TX 0x%04X %s", dst, access.hex())
         await self._write(self.net.access_pdu(dst, access))
         if expect is None:
             return None
@@ -267,18 +325,110 @@ class ProxyLink:
                 return r[3][len(expect):]
         return None
 
+    async def send_many(self, items: list[tuple[int, bytes]], expect: bytes, want: dict[int, int],
+                        timeout: float | None = None,
+                        accept: dict[int, Callable[[bytes], bool]] | None = None,
+                        ) -> tuple[dict[int, list[bytes]], bool]:
+        """Écrit plusieurs messages d'accès à la suite, puis attend les réponses ensemble.
+
+        `want` : nombre de statuts `expect` attendus de chaque adresse ; avec `accept`, une adresse est servie
+        dès qu'un de ses statuts satisfait `accept[adresse]`. Tout écrire d'abord fait réagir les
+        ampoules presque en même temps et évite d'attendre chaque réponse l'une après l'autre (idée reprise du
+        fork ljndk/nordlux-mesh). Renvoie (statuts reçus par adresse, dans l'ordre d'arrivée ; vrai si un
+        message quelconque d'une ampoule a été reçu, preuve que le lien relaie)."""
+        if timeout is None:
+            timeout = max(1.5, 0.8 + REPLY_SPACING_S * sum(want.values()))
+        await self.open()
+        self._discard_pending()
+        for i, (dst, access) in enumerate(items):
+            if i:
+                await asyncio.sleep(WRITE_GAP_S)
+            _LOGGER.debug("TX 0x%04X %s", dst, access.hex())
+            await self._write(self.net.access_pdu(dst, access))
+        got: dict[int, list[bytes]] = {}
+        heard = False
+
+        def served(u: int, n: int) -> bool:
+            if accept and u in accept:
+                return any(accept[u](st) for st in got.get(u, ()))
+            return len(got.get(u, ())) >= n
+
+        def complete() -> bool:
+            return all(served(u, n) for u, n in want.items())
+
+        end = time.monotonic() + timeout
+        while not complete() and (left := end - time.monotonic()) > 0:
+            try:
+                raw = await asyncio.wait_for(self._queue.get(), left)
+            except asyncio.TimeoutError:
+                break
+            r = self._handle(raw)
+            if r and r[0] == "access":
+                heard = True
+                _LOGGER.debug("RX 0x%04X -> 0x%04X %s", r[1], r[2], r[3].hex())
+                if r[1] in want and r[3][: len(expect)] == expect:
+                    got.setdefault(r[1], []).append(r[3][len(expect):])
+        return got, heard
+
+    async def sniff(self, duration: float) -> list[dict]:
+        """Écoute tout le trafic mesh que le proxy relaie pendant `duration` secondes (diagnostic).
+
+        Le filtre du proxy passe en liste de rejet vide : tout PDU réseau entendu par l'ampoule connectée nous
+        est transmis. Les messages chiffrés avec nos clés sont décodés (source, destination, TTL, SEQ, opcode,
+        paramètres). Le lien est fermé à la fin : la commande suivante rétablit la liste d'autorisation.
+        Repris du fork ljndk/nordlux-mesh."""
+        await self.open()
+        await self._write(self.net.proxy_cfg_pdu(b"\x00\x01"))  # Set Filter Type : liste de rejet (vide)
+        seen: list[dict] = []
+        start = time.monotonic()
+        end = start + duration
+        try:
+            while (left := end - time.monotonic()) > 0:
+                try:
+                    raw = await asyncio.wait_for(self._queue.get(), left)
+                except asyncio.TimeoutError:
+                    break
+                r = self._handle(raw)
+                if not r or r[0] not in ("access", "segmented", "other-key", "control"):
+                    continue
+                kind, src, dst, data = r
+                entry = {"t": round(time.monotonic() - start, 2), "kind": kind,
+                         "src": f"0x{src:04X}", "dst": f"0x{dst:04X}"}
+                if (hdr := self.net.header(raw)) is not None:
+                    entry["ttl"], entry["seq"] = hdr[0], hdr[1]
+                if kind == "access" and data:
+                    op_len = 1 if data[0] < 0x80 else (2 if data[0] < 0xC0 else 3)
+                    entry["opcode"] = data[:op_len].hex()
+                    entry["params"] = data[op_len:].hex()
+                else:
+                    entry["raw"] = data.hex()
+                seen.append(entry)
+        finally:
+            await self.close(clear_cache=True)
+        return seen
+
     # Commandes Nordlux -------------------------------------------------
-    async def nx_on(self, dst: int) -> bytes | None:
-        return await self.send(dst, nx_ctl_access(0, NX_TEMP_ON, 0x00, self.next_tid()), OP_CTL_STATUS)
+    # Les *_access construisent le message (avec son TID) sans l'envoyer : un message renvoyé faute de
+    # réponse garde le même TID, et l'ampoule ignore la copie si elle avait déjà reçu le premier.
+    def nx_on_access(self) -> bytes:
+        return nx_ctl_access(0, NX_TEMP_ON, 0x00, self.next_tid())
 
-    async def nx_off(self, dst: int) -> bytes | None:
-        return await self.send(dst, nx_ctl_access(0, NX_TEMP_OFF, 0x00, self.next_tid()), OP_CTL_STATUS)
+    def nx_off_access(self) -> bytes:
+        return nx_ctl_access(0, NX_TEMP_OFF, 0x00, self.next_tid())
 
-    async def nx_brightness(self, dst: int, pct: int, cct_pct: int = 100, transition_ms: int = 400) -> bytes | None:
+    def nx_brightness_access(self, pct: int, cct_pct: int = 100, transition_ms: int = 400) -> bytes:
         pct = max(0, min(100, int(pct)))
         temp = 800 + max(0, min(100, int(cct_pct)))
-        return await self.send(dst, nx_ctl_access(pct, temp, transition_byte(transition_ms), self.next_tid()),
-                               OP_CTL_STATUS)
+        return nx_ctl_access(pct, temp, transition_byte(transition_ms), self.next_tid())
+
+    async def nx_on(self, dst: int) -> bytes | None:
+        return await self.send(dst, self.nx_on_access(), OP_CTL_STATUS)
+
+    async def nx_off(self, dst: int) -> bytes | None:
+        return await self.send(dst, self.nx_off_access(), OP_CTL_STATUS)
+
+    async def nx_brightness(self, dst: int, pct: int, cct_pct: int = 100, transition_ms: int = 400) -> bytes | None:
+        return await self.send(dst, self.nx_brightness_access(pct, cct_pct, transition_ms), OP_CTL_STATUS)
 
     async def nx_reset(self, dst: int, repeat: int = 2) -> None:
         """Réinitialisation à distance (suppression dans l'app, firmware ≥ 18) : message vendeur sans réponse.

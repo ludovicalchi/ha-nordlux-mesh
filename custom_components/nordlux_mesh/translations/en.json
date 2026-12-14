@@ -147,6 +147,10 @@
     "bulb_in_bootloader_no_credentials": {
       "title": "Nordlux: « {name} » is stuck in update mode",
       "description": "The light « {name} » ({address}) is advertising its update bootloader instead of its normal firmware: an earlier firmware update was interrupted, so the light stays off and does not respond.\n\nTo repair it, the firmware must be downloaded from the Nordlux account: first save your credentials in Configure → « Firmware updates (Nordlux account) », then, about one minute later, click « Install » on the light's « Firmware » entity.\n\nThis alert disappears as soon as the light is back to normal operation."
+    },
+    "bulb_unresponsive": {
+      "title": "Nordlux: « {name} » is not responding",
+      "description": "The light « {name} » ({address}) has not answered the state reads for about {minutes} minutes. Its entity stays available, showing its last known state, so commands are still sent to it.\n\nPossible causes: switched off at the wall, out of range of the other lights and of the Bluetooth proxy, or reset or added to another network.\n\nThis alert disappears as soon as the light answers again."
     }
   },
   "entity": {
@@ -169,6 +173,18 @@
     "update": {
       "firmware": {
         "name": "Firmware"
+      }
+    }
+  },
+  "services": {
+    "sniff": {
+      "name": "Listen to mesh traffic",
+      "description": "Diagnostic: forwards every mesh message heard by the connected light for a while and decodes those encrypted with this network's keys (source, destination, TTL, sequence number, opcode). Use it while operating the lights from the Nordlux app to see what the app sends.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "How long to listen, in seconds."
+        }
       }
     }
   }

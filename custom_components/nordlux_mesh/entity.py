@@ -58,18 +58,20 @@ def light_origin(entry: ConfigEntry, unicast: int) -> str:
 def light_device_info(entry: ConfigEntry, name: str, unicast: int) -> DeviceInfo:
     meta = light_meta(entry, unicast)
     model = model_info(meta.get("beacon"))
-    info = DeviceInfo(
-        identifiers={(DOMAIN, f"{entry.entry_id}_{unicast:04x}")},
-        name=name,
-        manufacturer="Nordlux",
-        model=model[0] if model else "Smart Light (Bluetooth Mesh, PHY6222)",
-    )
+    # Champs réunis avant de créer DeviceInfo : le modifier après coup (info["…"] = …) est déprécié depuis
+    # Home Assistant 2026.12, DeviceInfo devenant une dataclass (fin du support en 2027.12).
+    fields: dict = {
+        "identifiers": {(DOMAIN, f"{entry.entry_id}_{unicast:04x}")},
+        "name": name,
+        "manufacturer": "Nordlux",
+        "model": model[0] if model else "Smart Light (Bluetooth Mesh, PHY6222)",
+    }
     if model:
-        info["model_id"] = model[1]
+        fields["model_id"] = model[1]
     if meta.get("version"):
-        info["sw_version"] = meta["version"]
+        fields["sw_version"] = meta["version"]
     if meta.get("room"):
-        info["suggested_area"] = meta["room"]
+        fields["suggested_area"] = meta["room"]
     if meta.get("mac"):
-        info["connections"] = {(CONNECTION_BLUETOOTH, meta["mac"])}
-    return info
+        fields["connections"] = {(CONNECTION_BLUETOOTH, meta["mac"])}
+    return DeviceInfo(**fields)

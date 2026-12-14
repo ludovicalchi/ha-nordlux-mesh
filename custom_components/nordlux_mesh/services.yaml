@@ -1,0 +1,9 @@
+sniff:
+  fields:
+    duration:
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: s
