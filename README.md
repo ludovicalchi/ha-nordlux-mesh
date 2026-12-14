@@ -14,7 +14,7 @@ Intégration Home Assistant pour piloter **localement**, sans le cloud Nordlux, 
 
 **Non géré pour l'instant** : les groupes et pièces Nordlux.
 
-**Testé** sur Candle DIM (fw 27.3) et E27 SMD (fw 10), via un proxy Bluetooth ESPHome, avec ou sans le bridge Nordlux allumé. **Non testé à ce jour** :
+**Testé** sur Candle DIM et E27 SMD (fw 27.3), via un proxy Bluetooth ESPHome, avec ou sans le bridge Nordlux allumé. **Non testé à ce jour** :
 - les autres modèles d'ampoule ;
 - l'ajout initial depuis le compte, déroulé de bout en bout ;
 - la suppression quand aucun proxy n'est joignable ;
@@ -162,10 +162,10 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
   - Après une commande, l'affichage change aussitôt, puis la lecture suivante le confirme ou le corrige.
   - Si l'ampoule ne répond pas à une lecture isolée, le dernier état connu est conservé.
   - L'entité s'affiche avec un interrupteur standard.
-- **Teinte** : l'ampoule code la teinte de 1 à 100 % (température 801 à 900). L'intégration la convertit linéairement en kelvins sur la plage du modèle (catalogue de l'app, ou attribut `color_temperature_range` du capteur « Origine »), 1 % correspondant à la teinte la plus chaude et 100 % à la plus froide (vérifié le 14/12/2026 sur une E27 SMD fw 10 : 6500 K demandé depuis Home Assistant → température 900, lumière froide, luminosité inchangée). Le modèle vient de l'ajout de l'ampoule ou de ses annonces Bluetooth.
+- **Teinte** : l'ampoule code la teinte de 1 à 100 % (température 801 à 900). L'intégration la convertit linéairement en kelvins sur la plage du modèle (catalogue de l'app, ou attribut `color_temperature_range` du capteur « Origine »), 1 % correspondant à la teinte la plus chaude et 100 % à la plus froide (vérifié le 14/12/2026 sur une E27 SMD : 6500 K demandé depuis Home Assistant → température 900, lumière froide, luminosité inchangée). Le modèle vient de l'ajout de l'ampoule ou de ses annonces Bluetooth.
 - **Fiche de l'appareil** :
   - **Modèle** : nom du catalogue de l'app, par exemple « Candle DIM », avec son type `nx00626222`.
-  - **Firmware et adresse Bluetooth** : lus dans les annonces de l'ampoule, sans connexion, et tenus à jour. Une annonce est reliée à son ampoule par l'adresse mesh qu'elle contient, ou à défaut par l'adresse Bluetooth connue. Les E27 SMD annoncent `0000` à la place de leur adresse mesh, et leur annonce ne donne pas la version : les octets de version restent identiques en fw 10 et en fw 27.3 (constaté le 14/12/2026). Pour ces ampoules, la version affichée est la plus récente entre celle enregistrée après un flashage depuis Home Assistant et celle du compte Nordlux.
+  - **Firmware et adresse Bluetooth** : lus dans les annonces de l'ampoule, sans connexion, et tenus à jour. Une annonce est reliée à son ampoule par l'adresse mesh qu'elle contient, ou à défaut par l'adresse Bluetooth connue. Les E27 SMD annoncent `0000` à la place de leur adresse mesh. Leur annonce porte bien une version (27.3 sur les deux E27 SMD testées le 14/12/2026), mais l'intégration ne s'y fie pas pour ces ampoules : la version affichée est la plus récente entre celle enregistrée après un flashage depuis Home Assistant et celle du compte Nordlux. L'app Nordlux, elle, lit la version dans l'annonce à l'ajout de l'ampoule, puis ne la relit jamais : elle affiche la version enregistrée dans le compte, qui ne change qu'après une mise à jour du firmware faite depuis l'app (code de l'app v2.6.2).
   - **Pièce Nordlux** : proposée comme zone, pour les ampoules venant du compte.
 - **Capteurs de diagnostic** :
   - **Signal Bluetooth** : RSSI, avec le proxy qui reçoit l'ampoule.
