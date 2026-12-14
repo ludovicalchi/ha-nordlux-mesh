@@ -110,6 +110,13 @@ def transition_byte(ms: int) -> int:
     return 0xFE
 
 
+def transition_seconds(b: int) -> float:
+    """Durée codée par transition_byte (0xFE et plus : inconnue, comptée comme nulle)."""
+    if b & 0x3F > 0x3E:
+        return 0.0
+    return (b & 0x3F) * (0.1, 1.0, 10.0, 600.0)[b >> 6]
+
+
 # ------------------------------------------------------------------ réseau
 class MeshNetwork:
     """Construction / décodage des PDU pour un couple NetKey/AppKey."""
@@ -338,11 +345,13 @@ class ProxyLink:
     async def send_many(self, items: list[tuple[int, bytes]], expect: bytes, want: dict[int, int],
                         timeout: float | None = None,
                         accept: dict[int, Callable[[bytes], bool]] | None = None,
+                        strays: set[int] | None = None,
                         ) -> tuple[dict[int, list[bytes]], bool]:
         """Écrit plusieurs messages d'accès à la suite, puis attend les réponses ensemble.
 
         `want` : nombre de statuts `expect` attendus de chaque adresse ; avec `accept`, une adresse est servie
-        dès qu'un de ses statuts satisfait `accept[adresse]`. Tout écrire d'abord fait réagir les
+        dès qu'un de ses statuts satisfait `accept[adresse]` ; `strays` reçoit les adresses absentes de `want` qui
+        ont envoyé un statut `expect` (message de groupe). Tout écrire d'abord fait réagir les
         ampoules presque en même temps et évite d'attendre chaque réponse l'une après l'autre (idée reprise du
         fork ljndk/nordlux-mesh). Renvoie (statuts reçus par adresse, dans l'ordre d'arrivée ; vrai si un
         message quelconque d'une ampoule a été reçu, preuve que le lien relaie)."""
@@ -376,8 +385,11 @@ class ProxyLink:
             if r and r[0] == "access":
                 heard = True
                 _LOGGER.debug("RX 0x%04X -> 0x%04X %s", r[1], r[2], r[3].hex())
-                if r[1] in want and r[3][: len(expect)] == expect:
-                    got.setdefault(r[1], []).append(r[3][len(expect):])
+                if r[3][: len(expect)] == expect:
+                    if r[1] in want:
+                        got.setdefault(r[1], []).append(r[3][len(expect):])
+                    elif strays is not None:
+                        strays.add(r[1])
         return got, heard
 
     async def sniff(self, duration: float) -> list[dict]:

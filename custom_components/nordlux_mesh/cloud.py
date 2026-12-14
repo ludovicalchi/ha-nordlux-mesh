@@ -14,6 +14,7 @@ import base64
 import datetime
 import hashlib
 import json
+import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -22,6 +23,8 @@ from typing import Any
 import aiohttp
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+_LOGGER = logging.getLogger(__name__)
 
 HOST = "https://api.yankon-xm.com/"
 ACCESS_KEY_ID = "d780d5f3c706851ad386e7d7acdaf6f7"
@@ -207,8 +210,57 @@ class NordluxCloud:
         return out
 
 
+# Champs jamais écrits dans le journal (clés du réseau, identifiants, données du compte).
+_PRIVATE = ("key", "token", "password", "cipher", "secret", "mail", "phone", "account", "user")
+
+
+def _public(d: dict[str, Any]) -> dict[str, Any]:
+    """Champs simples de `d`, sans les champs privés ni les sous-structures."""
+    return {k: v for k, v in d.items()
+            if not isinstance(v, (dict, list)) and k not in ("nodeJson", "meshJson")
+            and not any(p in k.lower() for p in _PRIVATE)}
+
+
+def _subscriptions(node: dict[str, Any]) -> list[dict[str, Any]]:
+    """Abonnements et publication de chaque modèle d'un nœud (format JSON de configuration mesh)."""
+    out = []
+    for el in node.get("elements") or []:
+        for m in el.get("models") or []:
+            sub, pub = m.get("subscribe"), (m.get("publish") or {}).get("address")
+            if sub or pub:
+                out.append({"element": el.get("index"), "model": m.get("modelId"), "subscribe": sub, "publish": pub})
+    return out
+
+
+def _json(text: Any) -> dict[str, Any]:
+    try:
+        v = json.loads(text or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def log_groups(h: dict[str, Any]) -> None:
+    """Journal (DEBUG) des pièces, groupes et abonnements de la maison, sans clés ni données du compte :
+    sert à savoir quelles ampoules écoutent le groupe 0xC000."""
+    if not _LOGGER.isEnabledFor(logging.DEBUG):
+        return
+    _LOGGER.debug("Compte Nordlux, maison : %s", _public(h))
+    for room in h.get("roomList") or []:
+        _LOGGER.debug("Pièce : %s", _public(room))
+    mesh = _json(h.get("meshJson"))
+    _LOGGER.debug("meshJson : champs %s ; groupes %s", sorted(mesh), mesh.get("groups"))
+    for node in mesh.get("nodes") or []:
+        _LOGGER.debug("Nœud %s (%s) : %s", node.get("name"), node.get("unicastAddress"), _subscriptions(node))
+    for dv in h.get("deviceList") or []:
+        node = _json(dv.get("nodeJson"))
+        _LOGGER.debug("Appareil : %s ; nodeJson : champs %s, abonnements %s", _public(dv), sorted(node),
+                      _subscriptions(node))
+
+
 def parse_house(h: dict[str, Any]) -> CloudHouse | None:
     """Réponse getHouseInfo -> clés, ampoules (unicast depuis meshJson) et proxys."""
+    log_groups(h)
     netkey, appkey = (h.get("netKey") or "").lower(), (h.get("appKeyValue") or "").lower()
     if len(netkey) != 32 or len(appkey) != 32:
         return None

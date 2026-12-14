@@ -20,6 +20,10 @@ IDLE_DISCONNECT_S = 30
 # Commandes émises à moins de BATCH_WINDOW_S d'intervalle (toutes les lampes d'un groupe Home Assistant)
 # envoyées ensemble, puis leurs réponses attendues ensemble.
 BATCH_WINDOW_S = 0.05
+# Envoi au groupe de la maison : attente des statuts publiés vers 0xC000 après la fin de la transition (la
+# Candle DIM ne publie rien : son état est alors lu), et transition au-delà de laquelle on reste en unicast.
+GROUP_SETTLE_S = 0.6
+GROUP_MAX_TRANSITION_S = 2.0
 # Renvois d'une commande à une ampoule qui n'a pas répondu (même TID : une copie déjà reçue est ignorée).
 # Le relais par l'ampoule proxy perd des messages (issue #1).
 COMMAND_RETRIES = 2

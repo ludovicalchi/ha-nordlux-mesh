@@ -20,12 +20,14 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     BATCH_WINDOW_S, COMMAND_RETRIES, CONF_APPKEY, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY,
-    CONF_PROXIES, CONF_SRC, DOMAIN, IDLE_DISCONNECT_S, READ_RETRIES, SEQ_BLOCK, STORAGE_VERSION,
+    CONF_PROXIES, CONF_SRC, DOMAIN, GROUP_MAX_TRANSITION_S, GROUP_SETTLE_S, IDLE_DISCONNECT_S, READ_RETRIES,
+    SEQ_BLOCK, STORAGE_VERSION,
 )
 from .mesh import (
-    OP_CTL_GET, OP_CTL_STATUS, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink, status_matches,
+    NX_TEMP_ON, OP_CTL_GET, OP_CTL_SET, OP_CTL_STATUS, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink,
+    status_matches, transition_seconds,
 )
-from .nxadd import NX_COMPANY, parse_nx_mfr
+from .nxadd import HOUSE_GROUP, NX_COMPANY, parse_nx_mfr
 
 _LOGGER = logging.getLogger(__name__)
 # Préfixe des adresses Bluetooth des ampoules Nordlux vues jusqu'ici (Candle DIM, E27 SMD).
@@ -177,6 +179,39 @@ def interleave(commands: list[_Command]) -> list[tuple[int, bytes]]:
     return out
 
 
+def _without_tid(access: bytes) -> bytes:
+    """Light CTL Set sans son TID (octet 8 : opcode 2, lightness 2, température 2, delta UV 2, puis TID)."""
+    return access[:8] + access[9:]
+
+
+def _is_on(access: bytes) -> bool:
+    return (access[:2] == OP_CTL_SET and access[2:4] == b"\x00\x00"
+            and int.from_bytes(access[4:6], "little") == NX_TEMP_ON)
+
+
+def group_payloads(commands: list[_Command], members: set[int]) -> list[bytes] | None:
+    """Messages à envoyer une seule fois au groupe de la maison (HOUSE_GROUP), comme l'app pour une pièce ;
+    None si l'envoi doit rester ampoule par ampoule.
+
+    Il faut que les commandes visent toutes les ampoules connues (`members`), au moins deux : une ampoule
+    écartée réagirait aussi au message de groupe. Et qu'elles soient identiques au TID près, à un « allumer »
+    initial près : une ampoule déjà allumée reçoit alors aussi « allumer », sans effet visible (la
+    luminosité reprend sa valeur, puis la luminosité demandée suit). Et que la transition soit courte : la
+    confirmation attend sa fin."""
+    if len(commands) < 2 or len(members) < 2 or {c.dst for c in commands} != members:
+        return None
+    longest = max((c.payloads or [] for c in commands), key=len)
+    ref = [_without_tid(p) for p in longest]
+    for c in commands:
+        p = c.payloads or []
+        extra = len(longest) - len(p)
+        if [_without_tid(x) for x in p] != ref[extra:] or not all(_is_on(x) for x in longest[:extra]):
+            return None
+    if any(len(p) < 10 or transition_seconds(p[9]) > GROUP_MAX_TRANSITION_S for p in longest):
+        return None
+    return longest
+
+
 class NordluxMeshHub:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
@@ -197,6 +232,7 @@ class NordluxMeshHub:
         self._flush_task: asyncio.Task | None = None
         self._command_id = 0
         self._latest: dict[int, int] = {}
+        self._strays: set[int] = set()  # adresses inconnues ayant répondu à un envoi au groupe (déjà signalées)
 
     async def async_setup(self) -> None:
         data = await self._store.async_load() or {}
@@ -210,7 +246,9 @@ class NordluxMeshHub:
             int(entry_value(self.entry, CONF_SRC)),
             self._alloc_seq,
         )
-        self.link = ProxyLink(self.net, self._connect)
+        # Le filtre du proxy laisse aussi passer ce qui est adressé au groupe de la maison : les ampoules
+        # répondent à un message de groupe en publiant leur statut vers 0xC000, pas vers notre adresse.
+        self.link = ProxyLink(self.net, self._connect, extra_filter=[HOUSE_GROUP])
         _LOGGER.debug("Hub Nordlux prêt : src 0x%04X, SEQ %d, proxys %s", self.net.src, self._seq, self.proxies)
 
     def _alloc_seq(self) -> int:
@@ -316,13 +354,41 @@ class NordluxMeshHub:
             got: dict[int, bytes] = {}
             heard = False
             todo = commands
+            group = group_payloads(commands, self.all_lights())
             for attempt in range(1 + COMMAND_RETRIES):
                 # Une ampoule est servie quand un de ses statuts montre son dernier message appliqué : un
                 # statut seul ne suffit pas (celui d'« allumer » quand la luminosité qui suivait s'est perdue).
                 accept = {c.dst: (lambda st, last=c.payloads[-1]: status_matches(last, st)) for c in todo}
-                replies, h = await link.send_many(interleave(todo), OP_CTL_STATUS, {c.dst: 1 for c in todo},
-                                                  accept=accept)
+                strays: set[int] = set()
+                want = {c.dst: 1 for c in todo}
+                if attempt == 0 and group:
+                    # Un seul message pour toutes les ampoules, avec son propre TID : elles changent ensemble.
+                    # Elles ne répondent pas à un message de groupe : les E27 publient leur nouvel état vers
+                    # 0xC000, la Candle DIM rien. L'état de celles qui n'ont rien publié est lu une fois la
+                    # transition finie ; celles qui ne l'ont pas appliqué reçoivent ensuite leur propre message.
+                    items = [(HOUSE_GROUP, p[:8] + bytes([link.next_tid()]) + p[9:]) for p in group]
+                    _LOGGER.debug("Même commande pour toutes les ampoules : envoi au groupe 0x%04X", HOUSE_GROUP)
+                    settle = GROUP_SETTLE_S + max(transition_seconds(p[9]) for p in group)
+                    replies, h = await link.send_many(items, OP_CTL_STATUS, want, timeout=settle,
+                                                      accept=accept, strays=strays)
+                    silent = [c.dst for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
+                    if silent:
+                        _LOGGER.debug("Pas de statut publié par %s : lecture de leur état", _addrs(silent))
+                        more, h2 = await link.send_many([(u, OP_CTL_GET) for u in silent], OP_CTL_STATUS,
+                                                        {u: 1 for u in silent},
+                                                        accept={u: accept[u] for u in silent})
+                        h = h or h2
+                        for u, r in more.items():
+                            replies.setdefault(u, []).extend(r)
+                else:
+                    replies, h = await link.send_many(interleave(todo), OP_CTL_STATUS, want, accept=accept,
+                                                      strays=strays)
                 heard = heard or h
+                if attempt == 0 and group and (new := strays - self._strays):
+                    self._strays |= new
+                    _LOGGER.warning("Ampoule(s) %s absente(s) de l'intégration : elle(s) a(ont) aussi reçu la "
+                                    "commande envoyée au groupe 0x%04X. Ajoutez-la(les) ou retirez-la(les) du "
+                                    "réseau Nordlux.", _addrs(new), HOUSE_GROUP)
                 for u, r in replies.items():
                     got[u] = next((st for st in reversed(r) if accept[u](st)), r[-1])
                 todo = [c for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
@@ -337,7 +403,8 @@ class NordluxMeshHub:
                              1 + COMMAND_RETRIES)
             return got
 
-        needed = 4 + (1 + COMMAND_RETRIES) * sum(len(c.builders) for c in batch)
+        # + une lecture par ampoule après un envoi au groupe
+        needed = 4 + (1 + COMMAND_RETRIES) * sum(len(c.builders) for c in batch) + len(batch)
         try:
             got = await self.run(_send, needed=needed)
         except Exception as err:  # noqa: BLE001
@@ -348,6 +415,16 @@ class NordluxMeshHub:
         for c in batch:
             if not c.fut.done():
                 c.fut.set_result(got.get(c.dst))
+
+    def all_lights(self) -> set[int]:
+        """Adresses de toutes les ampoules connues : liste de l'intégration et informations du compte."""
+        units = {u for _, u in parse_devices(entry_value(self.entry, CONF_DEVICES, ""))}
+        for key in entry_value(self.entry, CONF_META, {}) or {}:
+            try:
+                units.add(int(key, 16))
+            except (TypeError, ValueError):
+                continue
+        return units
 
     async def run(self, action: Callable[[ProxyLink], Awaitable[Any]], needed: int = 8) -> Any:
         """Exécute une commande sur le lien proxy (une seule à la fois, une nouvelle tentative).
