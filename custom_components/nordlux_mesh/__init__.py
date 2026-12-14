@@ -23,7 +23,8 @@ from .const import (
     CONF_DEVICES, DOMAIN, FIRMWARE_CHECK_HOURS, FIRST_FIRMWARE_CHECK_S, FIRST_POLL_DELAY_S, STATE_POLL_S,
 )
 from .fwmanager import FirmwareManager, bootloader_unicasts
-from .hub import NordluxMeshHub, adv_info, async_remove_light, entry_value, parse_devices
+from .hub import NordluxMeshHub, adv_info, async_remove_light, entry_value, known_macs, parse_devices
+from .entity import light_meta, newest_version
 from .nxadd import model_info
 
 _LOGGER = logging.getLogger(__name__)
@@ -69,19 +70,28 @@ def _is_stale(entry: ConfigEntry, device: dr.DeviceEntry) -> bool:
     return bool(ids) and not ids & _configured_ids(entry)
 
 
-def _async_update_devices(hass: HomeAssistant, entry: ConfigEntry, adv: dict[int, dict]) -> None:
-    """Fiche de l'appareil : modèle, firmware et adresse Bluetooth d'après les annonces de l'ampoule."""
+def _async_update_devices(hass: HomeAssistant, entry: ConfigEntry, adv: dict[int, dict],
+                          unicasts: list[int]) -> None:
+    """Fiche de l'appareil : modèle et adresse Bluetooth d'après les annonces de l'ampoule ; firmware d'après
+    une annonce qui le donne, sinon la plus récente entre la fiche (flashage depuis Home Assistant) et le
+    compte Nordlux."""
     registry = dr.async_get(hass)
     # Appareils de cette entrée, par identifiant (async_get_device est déprécié : identifiants non uniques).
     by_id = {ident: device for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
              for domain, ident in device.identifiers if domain == DOMAIN}
-    for unicast, a in adv.items():
+    for unicast in unicasts:
         device = by_id.get(f"{entry.entry_id}_{unicast:04x}")
         if device is None:
             continue
+        a = adv.get(unicast) or {}
         changes: dict = {}
-        if a.get("version") and device.sw_version != a["version"]:
-            changes["sw_version"] = a["version"]
+        version = a.get("version") or newest_version(device.sw_version, light_meta(entry, unicast).get("version"))
+        if version and device.sw_version != version:
+            changes["sw_version"] = version
+        if not a:
+            if changes:
+                registry.async_update_device(device.id, **changes)
+            continue
         if (model := model_info(a.get("code"))) is not None:
             if device.model != model[0]:
                 changes["model"] = model[0]
@@ -118,24 +128,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: NordluxConfigEntry) -> b
         # read_at : début de la lecture ; une entité ignore une lecture commencée avant sa dernière commande.
         read_at = time.monotonic()
         if not names:
-            return {"read_at": read_at, "lightness": {}, "adv": {}, "seen": {}, "unresponsive": set(),
-                    "bootloader": set()}
+            return {"read_at": read_at, "lightness": {}, "temperature": {}, "adv": {}, "seen": {},
+                    "unresponsive": set(), "bootloader": set()}
         try:
-            result = await hub.async_read_lightness(list(names))
+            result, temperature = await hub.async_read_states(list(names))
         except Exception as err:  # noqa: BLE001
             tracker.poll_failed(list(names), err, bluetooth.async_scanner_count(hass, connectable=True) > 0)
             # Pas d'UpdateFailed : les entités doivent recevoir la liste des ampoules devenues indisponibles.
             _LOGGER.debug("Lecture de l'état impossible : %s", err)
-            return {"read_at": read_at, "lightness": {}, "adv": {}, "seen": dict(hub.last_seen),
+            return {"read_at": read_at, "lightness": {}, "temperature": {}, "adv": {}, "seen": dict(hub.last_seen),
                     "unresponsive": tracker.unresponsive(), "bootloader": _bootloader({})}
         tracker.poll_ok(result)
         now = dt_util.utcnow()
         for unicast, value in result.items():
             if value is not None:
                 hub.last_seen[unicast] = now
-        adv = {u: a for u, a in adv_info(hass).items() if u in names}
-        _async_update_devices(hass, entry, adv)
-        return {"read_at": read_at, "lightness": result, "adv": adv, "seen": dict(hub.last_seen),
+        adv = {u: a for u, a in adv_info(hass, known_macs(hass, entry, list(names))).items() if u in names}
+        _async_update_devices(hass, entry, adv, list(names))
+        return {"read_at": read_at, "lightness": result, "temperature": temperature, "adv": adv,
+                "seen": dict(hub.last_seen),
                 "unresponsive": tracker.unresponsive(), "bootloader": _bootloader(adv)}
 
     hub.coordinator = DataUpdateCoordinator(

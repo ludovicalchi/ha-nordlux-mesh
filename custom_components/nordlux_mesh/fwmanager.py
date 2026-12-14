@@ -1,6 +1,6 @@
 """Dernières versions du firmware publiées par Nordlux (par type d'ampoule), conservées entre les redémarrages.
 
-Vérifiées avec les identifiants du compte enregistrés dans l'entrée (Configurer → Mises à jour du firmware).
+Vérifiées avec les identifiants du compte enregistrés dans l'entrée (Configurer → Identifiants du compte Nordlux).
 """
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ class FirmwareManager:
 
     async def _api(self) -> NordluxCloud:
         if not self.has_credentials:
-            raise CloudError("identifiants Nordlux non enregistrés (Configurer → Mises à jour du firmware)")
+            raise CloudError("identifiants Nordlux non enregistrés (Configurer → Identifiants du compte Nordlux)")
         api = NordluxCloud(async_get_clientsession(self.hass), clock=dt_util.now)
         try:
             await api.login(self.entry.data[CONF_EMAIL], self.entry.data[CONF_PASSWORD])

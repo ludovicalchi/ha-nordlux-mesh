@@ -1,7 +1,7 @@
 """Mise à jour du firmware des ampoules depuis Home Assistant.
 
 - Vérification : dernière version publiée par type d'ampoule (getOTAInfo), avec les identifiants du compte
-  Nordlux enregistrés dans l'entrée (Configurer → Mises à jour du firmware), une fois par jour.
+  Nordlux enregistrés dans l'entrée (Configurer → Identifiants du compte Nordlux), une fois par jour.
 - Installation : téléchargement (MD5 vérifié), passage au bootloader (« 01 02 » sur ff02), flashage par le
   proxy Bluetooth, redémarrage. Voir firmware.py. En cas d'échec, l'ampoule reste en mode mise à jour :
   relancer l'installation (le bootloader déjà présent est détecté).
@@ -21,13 +21,14 @@ from homeassistant.components.update import UpdateDeviceClass, UpdateEntity, Upd
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import NordluxConfigEntry
 from .cloud import CloudAuthError, CloudError
 from .const import CONF_DEVICES
-from .entity import light_device_info, light_mac, light_meta, registry_device
+from .entity import light_device_info, light_mac, light_meta, newest_version, registry_device
 from .fwmanager import light_beacon
 from .firmware import ENTER_BOOTLOADER, OTA_CMD, OTA_DATA, OTA_SERVICE, OTAError, ota_mac, parse_hex, run_ota
 from .hub import entry_value, parse_devices
@@ -43,6 +44,7 @@ OTA_ATTEMPTS = 3
 
 def _version_tuple(version: str) -> tuple[int, ...]:
     return tuple(int(x) for x in version.split("."))
+
 # Via un proxy ESPHome : rythme adaptatif (10 ms suffisent en direct depuis un PC ; à ~30 ms, l'ESP32 perd
 # 10 à 20 paquets par seconde). Doublé après chaque bloc rejeté, jusqu'au maximum.
 PACKET_DELAY_S = 0.05
@@ -104,11 +106,15 @@ class NordluxFirmwareUpdate(CoordinatorEntity, UpdateEntity):
         if self._in_bootloader():
             # Firmware incomplet : « mise à jour disponible », pour afficher le bouton « Installer ».
             return BOOTLOADER_VERSION
+        # 1) annonce qui porte l'adresse mesh (les annonces des E27 SMD ne donnent pas la version) ;
+        # 2) sinon la plus récente entre la fiche de l'appareil (écrite après un flashage depuis Home Assistant)
+        #    et la version du compte Nordlux (à l'ajout, ou « Mettre à jour depuis mon compte »).
         adv = (self._data().get("adv") or {}).get(self._unicast)
-        if version := (adv or {}).get("version") or light_meta(self._entry, self._unicast).get("version"):
+        if version := (adv or {}).get("version"):
             return version
         device = registry_device(self.hass, self._entry, self._unicast)
-        return device.sw_version if device else None
+        return newest_version(device.sw_version if device else None,
+                              light_meta(self._entry, self._unicast).get("version"))
 
     @property
     def latest_version(self) -> str | None:
@@ -143,7 +149,10 @@ class NordluxFirmwareUpdate(CoordinatorEntity, UpdateEntity):
     # --- installation
     def _progress(self, pct: float) -> None:
         value = int(pct)
-        if value != self._attr_update_percentage:
+        # Home Assistant remet in_progress à False quand l'appelant abandonne (délai d'un client dépassé),
+        # alors que le flashage continue en tâche de fond (constaté le 14/12/2026) : on le rétablit.
+        if value != self._attr_update_percentage or not self._attr_in_progress:
+            self._attr_in_progress = True
             self._attr_update_percentage = value
             self.async_write_ha_state()
 
@@ -251,6 +260,7 @@ class NordluxFirmwareUpdate(CoordinatorEntity, UpdateEntity):
                         self._attr_update_percentage = None
                         self.async_write_ha_state()
                         await asyncio.sleep(3)
+            self._set_sw_version(new_version, log)
             await self._wait_back(mac, log)
         except CloudAuthError as err:  # avant tout contact avec l'ampoule
             raise HomeAssistantError(
@@ -273,19 +283,29 @@ class NordluxFirmwareUpdate(CoordinatorEntity, UpdateEntity):
             self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
+    def _set_sw_version(self, version: str, log: Callable[[str], None]) -> None:
+        """Image acceptée par le bootloader : version enregistrée dans la fiche de l'appareil, seule trace de la
+        version réelle pour les ampoules dont l'annonce ne la donne pas (E27 SMD)."""
+        device = registry_device(self.hass, self._entry, self._unicast)
+        if device is not None and device.sw_version != version:
+            dr.async_get(self.hass).async_update_device(device.id, sw_version=version)
+            log(f"version {version} enregistrée dans la fiche de l'appareil")
+
     async def _wait_back(self, mac: str, log: Callable[[str], None]) -> None:
         """Attend que l'ampoule annonce de nouveau sa configuration (fonctionnement normal)."""
         unicast = self._unicast
 
         def _back(si: bluetooth.BluetoothServiceInfoBleak) -> bool:
             info = parse_nx_mfr(si.manufacturer_data.get(NX_COMPANY))
-            return bool(info and info["configured"] and info["addr"] == unicast)
+            # Les E27 SMD annoncent 0000 à la place de leur adresse : l'annonce est déjà filtrée par MAC.
+            return bool(info and info["configured"] and info["addr"] in (unicast, 0))
 
         try:
             si = await bluetooth.async_process_advertisements(
                 self.hass, _back, {"address": mac, "connectable": False},
                 bluetooth.BluetoothScanningMode.PASSIVE, BACK_WAIT_S)
             info = parse_nx_mfr(si.manufacturer_data.get(NX_COMPANY))
-            log(f"ampoule de retour, firmware {info['version'] if info else '?'}")
+            # Version de l'annonce seulement si elle porte l'adresse mesh (pas celles des E27 SMD).
+            log(f"ampoule de retour, firmware {info['version'] if info and info['addr'] else 'non annoncé'}")
         except asyncio.TimeoutError:
             log("pas encore revenue en fonctionnement normal (vérifier à la prochaine lecture)")

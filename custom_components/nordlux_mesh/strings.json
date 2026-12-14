@@ -3,7 +3,7 @@
     "step": {
       "reauth_confirm": {
         "title": "Nordlux account",
-        "description": "The Nordlux cloud refused the stored credentials (password changed in the app?). Enter them again to keep checking for firmware updates. Controlling the lights does not depend on them.",
+        "description": "The Nordlux cloud refused the stored credentials (password changed in the app?). Enter them again to keep checking for firmware updates and updating the list from the account. Controlling the lights does not depend on them.",
         "data": {
           "email": "Email of the Nordlux account",
           "password": "Password"
@@ -19,7 +19,7 @@
       },
       "cloud": {
         "title": "Nordlux account",
-        "description": "The account is only used once, to read the network keys and the list of lights (read-only). The password is not stored.",
+        "description": "Read-only access to the account, to read the network keys and the list of lights. The email and password are stored in Home Assistant (unencrypted, like other integration credentials): they are reused to update from the account and to check for firmware updates. They can be forgotten in Configure → Nordlux account credentials.",
         "data": {
           "email": "Email of the Nordlux account",
           "password": "Password"
@@ -78,15 +78,15 @@
         "menu_options": {
           "add_light": "Add a reset Nordlux light (without the app)",
           "cloud": "Update from my Nordlux account (new lights)",
-          "firmware": "Firmware updates (Nordlux account)"
+          "account": "Nordlux account credentials"
         }
       },
       "cloud": {
         "title": "Nordlux account",
-        "description": "Read-only access to the account, to fetch the current list of lights. The password is not stored.",
+        "description": "Read-only access to the account, to fetch the current list of lights. This form only appears when no credentials are saved, or when the account refused the saved ones. The credentials entered are saved, and are also used to check for firmware updates.",
         "data": {
           "email": "Email of the Nordlux account",
-          "password": "Password"
+          "password": "Password (leave empty to keep the saved one)"
         }
       },
       "cloud_confirm": {
@@ -106,9 +106,9 @@
           "name": "Name"
         }
       },
-      "firmware": {
-        "title": "Firmware updates",
-        "description": "Credentials saved: {state}\n\nTo know whether a newer firmware is published, the integration logs in to your Nordlux account once a day (read-only). The email and password are stored in Home Assistant (unencrypted, like other integration credentials). Installation is then done from each light's « Firmware » update entity.",
+      "account": {
+        "title": "Nordlux account credentials",
+        "description": "Credentials saved: {state}\n\nThe email and password of the Nordlux account are used, read-only:\n- to update the list of lights from the account, without entering them again;\n- to check for firmware updates once a day, then installed from each light's « Firmware » entity.\n\nThey are stored in Home Assistant (unencrypted, like other integration credentials). Controlling the lights does not depend on them.",
         "data": {
           "email": "Email of the Nordlux account",
           "password": "Password (leave empty to keep the saved one)",
@@ -146,7 +146,7 @@
     },
     "bulb_in_bootloader_no_credentials": {
       "title": "Nordlux: « {name} » is stuck in update mode",
-      "description": "The light « {name} » ({address}) is advertising its update bootloader instead of its normal firmware: an earlier firmware update was interrupted, so the light stays off and does not respond.\n\nTo repair it, the firmware must be downloaded from the Nordlux account: first save your credentials in Configure → « Firmware updates (Nordlux account) », then, about one minute later, click « Install » on the light's « Firmware » entity.\n\nThis alert disappears as soon as the light is back to normal operation."
+      "description": "The light « {name} » ({address}) is advertising its update bootloader instead of its normal firmware: an earlier firmware update was interrupted, so the light stays off and does not respond.\n\nTo repair it, the firmware must be downloaded from the Nordlux account: first save your credentials in Configure → « Nordlux account credentials », then, about one minute later, click « Install » on the light's « Firmware » entity.\n\nThis alert disappears as soon as the light is back to normal operation."
     },
     "bulb_unresponsive": {
       "title": "Nordlux: « {name} » is not responding",

@@ -4,7 +4,8 @@ Repris de tools/mesh_onoff.py (validé sur une Candle DIM le 21/11/2026) :
   - dérivation de clés k1..k4, chiffrement AES-CCM réseau / application, obfuscation ;
   - Proxy PDU (0x2ADD écriture, 0x2ADE notification), filtre en liste d'autorisation ;
   - commandes Nordlux : Light CTL Set détourné (ON = temp 10000, OFF = 15000,
-    luminosité = lightness en % et température = 800 + teinte en %).
+    luminosité = lightness 1–100 %, teinte = température 801–900 ; lightness 101 et température 901
+    veulent dire « ne pas changer », constaté à l'écoute de l'app le 14/12/2026).
 """
 from __future__ import annotations
 
@@ -29,6 +30,12 @@ OP_CTL_STATUS = b"\x82\x60"
 
 NX_TEMP_ON = 10000
 NX_TEMP_OFF = 15000
+# Valeurs « ne pas changer » de l'app Nordlux (écoute du 14/12/2026) : son curseur de luminosité envoie
+# lightness 1–100 avec la température 901, son curseur de teinte lightness 101 avec la température 801–900.
+# Une température de 900 pour une simple luminosité mettait la teinte à 100 % (vérifié sur E27 SMD fw 10 :
+# 801 avant, 900 après).
+NX_TEMP_KEEP = 901
+NX_LIGHTNESS_KEEP = 101
 # Opcode vendeur 0xE1, société 0x1111 (modèle 0x3333), données 0A 00 = réinitialisation
 NX_RESET_ACCESS = bytes([0xE1, 0x11, 0x11, 0x0A, 0x00])
 
@@ -189,9 +196,10 @@ def status_matches(access: bytes, status: bytes) -> bool:
 
     La réponse des ampoules à un Light CTL Set « Nordlux » est l'écho des valeurs envoyées (lightness et
     température), pas l'état réel : allumer (0, 10000) répond 0000 1027 (constaté le 14/12/2026 sur Candle
-    DIM fw 27.3 et E27 SMD fw 10). Cet écho confirme la commande. En secours, l'état réel : luminosité cible
-    si une transition est en cours (statut long), sinon présente ; allumer > 0, éteindre 0, luminosité à 2 %
-    près."""
+    DIM fw 27.3 et E27 SMD fw 10). Cet écho confirme la commande. En secours, la luminosité présente
+    (2 premiers octets) : allumer > 0, éteindre 0, luminosité à 2 % près. Les octets « cible » d'un statut
+    long ne sont pas fiables (vu le 14/12/2026 sur E27 SMD fw 10 : 9b94 960c, 695f 6407, ou 0000 0000 pour
+    une ampoule allumée à 50 %)."""
     if access[:2] != OP_CTL_SET or len(access) < 6 or len(status) < 2:
         return True
     if len(status) >= 4:
@@ -199,17 +207,19 @@ def status_matches(access: bytes, status: bytes) -> bool:
             return True
         if int.from_bytes(status[2:4], "little") in (NX_TEMP_ON, NX_TEMP_OFF):
             return False  # écho d'une autre commande marche/arrêt, pas un état réel
-    lightness = int.from_bytes(status[4:6] if len(status) >= 8 else status[0:2], "little")
+    lightness = int.from_bytes(status[0:2], "little")
     temperature = int.from_bytes(access[4:6], "little")
     if temperature == NX_TEMP_OFF:
         return lightness == 0
     if temperature == NX_TEMP_ON:
         return lightness > 0
+    if int.from_bytes(access[2:4], "little") == NX_LIGHTNESS_KEEP:  # teinte seule : température présente
+        return len(status) >= 4 and abs(int.from_bytes(status[2:4], "little") - temperature) <= 1
     return abs(lightness - int.from_bytes(access[2:4], "little")) <= 2
 
 
 def nx_ctl_access(lightness_pct: int, temperature: int, transition: int, tid: int, delay_steps: int = 1) -> bytes:
-    """Light CTL Set au format de l'app Nordlux (lightness = %, temp = code ou 800 + teinte %)."""
+    """Light CTL Set au format de l'app Nordlux (lightness = %, temp = code, 800 + teinte % ou 901)."""
     return (OP_CTL_SET + lightness_pct.to_bytes(2, "little") + temperature.to_bytes(2, "little")
             + (0).to_bytes(2, "little") + bytes([tid & 0xFF, transition, delay_steps]))
 
@@ -402,6 +412,8 @@ class ProxyLink:
                     entry["params"] = data[op_len:].hex()
                 else:
                     entry["raw"] = data.hex()
+                # Au fil de l'écoute : un appel coupé avant la fin (délai du client) ne perd pas tout.
+                _LOGGER.debug("Sniff %s", entry)
                 seen.append(entry)
         finally:
             await self.close(clear_cache=True)
@@ -416,10 +428,16 @@ class ProxyLink:
     def nx_off_access(self) -> bytes:
         return nx_ctl_access(0, NX_TEMP_OFF, 0x00, self.next_tid())
 
-    def nx_brightness_access(self, pct: int, cct_pct: int = 100, transition_ms: int = 400) -> bytes:
-        pct = max(0, min(100, int(pct)))
-        temp = 800 + max(0, min(100, int(cct_pct)))
+    def nx_brightness_access(self, pct: int, cct_pct: int | None = None, transition_ms: int = 400) -> bytes:
+        """Luminosité 1–100 %. Sans `cct_pct`, la teinte en cours est gardée (température 901, comme l'app)."""
+        pct = max(1, min(100, int(pct)))
+        temp = NX_TEMP_KEEP if cct_pct is None else 800 + max(1, min(100, int(cct_pct)))
         return nx_ctl_access(pct, temp, transition_byte(transition_ms), self.next_tid())
+
+    def nx_tone_access(self, cct_pct: int, transition_ms: int = 400) -> bytes:
+        """Teinte seule, 1–100 % : la luminosité en cours est gardée (lightness 101, comme l'app)."""
+        temp = 800 + max(1, min(100, int(cct_pct)))
+        return nx_ctl_access(NX_LIGHTNESS_KEEP, temp, transition_byte(transition_ms), self.next_tid())
 
     async def nx_on(self, dst: int) -> bytes | None:
         return await self.send(dst, self.nx_on_access(), OP_CTL_STATUS)
@@ -427,7 +445,8 @@ class ProxyLink:
     async def nx_off(self, dst: int) -> bytes | None:
         return await self.send(dst, self.nx_off_access(), OP_CTL_STATUS)
 
-    async def nx_brightness(self, dst: int, pct: int, cct_pct: int = 100, transition_ms: int = 400) -> bytes | None:
+    async def nx_brightness(self, dst: int, pct: int, cct_pct: int | None = None,
+                            transition_ms: int = 400) -> bytes | None:
         return await self.send(dst, self.nx_brightness_access(pct, cct_pct, transition_ms), OP_CTL_STATUS)
 
     async def nx_reset(self, dst: int, repeat: int = 2) -> None:

@@ -151,12 +151,18 @@ def _network_id(netkey: str) -> str:
     return k3(bytes.fromhex(netkey)).hex()
 
 
-def _cloud_schema(defaults: dict[str, Any]) -> vol.Schema:
-    # Le mot de passe n'est jamais pré-rempli ni conservé.
+def _cloud_schema(defaults: dict[str, Any], password_optional: bool = False) -> vol.Schema:
+    # Le mot de passe n'est jamais pré-rempli ; facultatif quand un mot de passe est déjà enregistré.
     return vol.Schema({
         vol.Required(CONF_EMAIL, default=defaults.get(CONF_EMAIL, "")): _EMAIL,
-        vol.Required(CONF_PASSWORD): _PASSWORD,
+        (vol.Optional if password_optional else vol.Required)(CONF_PASSWORD): _PASSWORD,
     })
+
+
+def _credentials(user_input: dict[str, Any]) -> dict[str, str]:
+    """Identifiants du compte Nordlux, tels qu'enregistrés dans l'entrée : communs à la mise à jour depuis le
+    compte (ampoules, proxys) et à la vérification quotidienne du firmware."""
+    return {CONF_EMAIL: user_input[CONF_EMAIL].strip(), CONF_PASSWORD: user_input[CONF_PASSWORD]}
 
 
 async def _fetch_houses(hass: HomeAssistant, user_input: dict[str, Any],
@@ -192,6 +198,7 @@ class NordluxMeshConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._houses: list[CloudHouse] = []
         self._house: CloudHouse | None = None
+        self._creds: dict[str, str] = {}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(step_id="user", menu_options=["cloud", "manual"])
@@ -202,6 +209,7 @@ class NordluxMeshConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._houses = await _fetch_houses(self.hass, user_input, errors)
             if not errors:
+                self._creds = _credentials(user_input)
                 if len(self._houses) == 1:
                     return await self._async_select_house(self._houses[0])
                 return await self.async_step_house()
@@ -235,6 +243,7 @@ class NordluxMeshConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_APPKEY: house.appkey,
                     CONF_SRC: src,
                     CONF_META: house.meta(),
+                    **self._creds,
                 })
                 return self.async_create_entry(title=f"{data[CONF_NAME]} ({self.unique_id})", data=data)
         cur = user_input or {}
@@ -316,16 +325,17 @@ class NordluxMeshConfigFlow(ConfigFlow, domain=DOMAIN):
 class NordluxMeshOptionsFlow(OptionsFlow):
     def __init__(self) -> None:
         self._house: CloudHouse | None = None
+        self._creds: dict[str, str] = {}  # identifiants saisis à enregistrer (mise à jour depuis le compte)
         self._add: dict[str, Any] = {}
         self._add_task: asyncio.Task | None = None
         self._add_error = ""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         # Suppression : bouton « Supprimer » de l'appareil (réinitialisation à distance, cf. __init__.py).
-        return self.async_show_menu(step_id="init", menu_options=["add_light", "cloud", "firmware"])
+        return self.async_show_menu(step_id="init", menu_options=["add_light", "cloud", "account"])
 
-    # --- Mises à jour du firmware : identifiants du compte, enregistrés pour la vérification quotidienne
-    async def async_step_firmware(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    # --- Identifiants du compte Nordlux, communs à la mise à jour depuis le compte et à la vérification du firmware
+    async def async_step_account(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         data = self.config_entry.data
         if user_input is not None:
@@ -356,7 +366,7 @@ class NordluxMeshOptionsFlow(OptionsFlow):
             vol.Optional(CONF_FORGET, default=False): bool,
         })
         return self.async_show_form(
-            step_id="firmware", data_schema=schema, errors=errors,
+            step_id="account", data_schema=schema, errors=errors,
             description_placeholders={"state": "✔" if data.get(CONF_PASSWORD) else "✘"},
         )
 
@@ -438,16 +448,32 @@ class NordluxMeshOptionsFlow(OptionsFlow):
     # --- Mise à jour depuis le compte Nordlux (nouvelles ampoules, proxys, IV index)
     async def async_step_cloud(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
-        if user_input is not None:
-            houses = await _fetch_houses(self.hass, user_input, errors)
+        data = self.config_entry.data
+        saved = data.get(CONF_PASSWORD, "")
+        if user_input is None and data.get(CONF_EMAIL) and saved:
+            # Identifiants déjà enregistrés (ajout, firmware) : pas de nouvelle saisie ; formulaire si refusés.
+            creds = {CONF_EMAIL: data[CONF_EMAIL], CONF_PASSWORD: saved}
+        elif user_input is not None:
+            creds = {CONF_EMAIL: (user_input.get(CONF_EMAIL) or "").strip(),
+                     CONF_PASSWORD: user_input.get(CONF_PASSWORD) or saved}
+            if not creds[CONF_EMAIL] or not creds[CONF_PASSWORD]:
+                errors["base"] = "invalid_auth"
+        else:
+            creds = {}
+        if creds and not errors:
+            houses = await _fetch_houses(self.hass, creds, errors)
             if not errors:
-                netkey = self.config_entry.data[CONF_NETKEY]
+                netkey = data[CONF_NETKEY]
                 self._house = next((h for h in houses if h.netkey == netkey), None)
                 if self._house is None:
                     errors["base"] = "house_not_found"
                 else:
+                    if creds != {CONF_EMAIL: data.get(CONF_EMAIL), CONF_PASSWORD: saved}:
+                        self._creds = creds
                     return await self.async_step_cloud_confirm()
-        return self.async_show_form(step_id="cloud", data_schema=_cloud_schema(user_input or {}), errors=errors)
+        defaults = {CONF_EMAIL: (user_input or {}).get(CONF_EMAIL, data.get(CONF_EMAIL, ""))}
+        return self.async_show_form(step_id="cloud", data_schema=_cloud_schema(defaults, bool(saved)),
+                                    errors=errors)
 
     async def async_step_cloud_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         house = self._house
@@ -458,6 +484,10 @@ class NordluxMeshOptionsFlow(OptionsFlow):
             if not errors:
                 # Informations du compte pour ses ampoules ; celles ajoutées sans l'app gardent les leurs.
                 data[CONF_META] = {**(self._current().get(CONF_META) or {}), **house.meta()}
+                if self._creds:
+                    # Nouveaux identifiants enregistrés en même temps que les options : un seul rechargement.
+                    self.hass.config_entries.async_update_entry(
+                        self.config_entry, data={**self.config_entry.data, **self._creds}, options=data)
                 return self.async_create_entry(data=data)
         cur = user_input or {}
         # Les proxys déjà configurés restent en tête (ordre choisi par l'utilisateur), suivis des nouveaux.

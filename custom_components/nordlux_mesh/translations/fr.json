@@ -3,7 +3,7 @@
     "step": {
       "reauth_confirm": {
         "title": "Compte Nordlux",
-        "description": "Le cloud Nordlux a refusé les identifiants enregistrés (mot de passe modifié dans l'app ?). Saisissez-les de nouveau pour continuer à vérifier les mises à jour du firmware. Le pilotage des ampoules n'en dépend pas.",
+        "description": "Le cloud Nordlux a refusé les identifiants enregistrés (mot de passe modifié dans l'app ?). Saisissez-les de nouveau pour continuer à vérifier les mises à jour du firmware et à mettre à jour la liste depuis le compte. Le pilotage des ampoules n'en dépend pas.",
         "data": {
           "email": "E-mail du compte Nordlux",
           "password": "Mot de passe"
@@ -19,7 +19,7 @@
       },
       "cloud": {
         "title": "Compte Nordlux",
-        "description": "Le compte ne sert qu'une fois, en lecture seule, pour lire les clés du réseau et la liste des ampoules. Le mot de passe n'est pas enregistré.",
+        "description": "Accès en lecture seule au compte, pour lire les clés du réseau et la liste des ampoules. L'e-mail et le mot de passe sont enregistrés dans Home Assistant (non chiffrés, comme les identifiants des autres intégrations) : ils resservent pour la mise à jour depuis le compte et pour la vérification du firmware. Ils peuvent être oubliés dans Configurer → Identifiants du compte Nordlux.",
         "data": {
           "email": "E-mail du compte Nordlux",
           "password": "Mot de passe"
@@ -78,15 +78,15 @@
         "menu_options": {
           "add_light": "Ajouter une ampoule Nordlux réinitialisée (sans l'app)",
           "cloud": "Mettre à jour depuis mon compte Nordlux (nouvelles ampoules)",
-          "firmware": "Mises à jour du firmware (compte Nordlux)"
+          "account": "Identifiants du compte Nordlux"
         }
       },
       "cloud": {
         "title": "Compte Nordlux",
-        "description": "Accès en lecture seule au compte, pour lire la liste actuelle des ampoules. Le mot de passe n'est pas enregistré.",
+        "description": "Accès en lecture seule au compte, pour lire la liste actuelle des ampoules. Ce formulaire n'apparaît que si aucun identifiant n'est enregistré, ou si le compte a refusé ceux enregistrés. Les identifiants saisis sont enregistrés, et servent aussi à la vérification du firmware.",
         "data": {
           "email": "E-mail du compte Nordlux",
-          "password": "Mot de passe"
+          "password": "Mot de passe (laisser vide pour garder celui enregistré)"
         }
       },
       "cloud_confirm": {
@@ -106,9 +106,9 @@
           "name": "Nom"
         }
       },
-      "firmware": {
-        "title": "Mises à jour du firmware",
-        "description": "Identifiants enregistrés : {state}\n\nPour savoir si un firmware plus récent est publié, l'intégration se connecte à votre compte Nordlux une fois par jour, en lecture seule. L'e-mail et le mot de passe sont enregistrés dans Home Assistant (non chiffrés, comme les identifiants des autres intégrations). L'installation se fait ensuite depuis l'entité de mise à jour « Firmware » de chaque ampoule.",
+      "account": {
+        "title": "Identifiants du compte Nordlux",
+        "description": "Identifiants enregistrés : {state}\n\nL'e-mail et le mot de passe du compte Nordlux servent, en lecture seule :\n- à la mise à jour de la liste des ampoules depuis le compte, sans nouvelle saisie ;\n- à la vérification quotidienne des mises à jour du firmware, installées ensuite depuis l'entité « Firmware » de chaque ampoule.\n\nIls sont enregistrés dans Home Assistant (non chiffrés, comme les identifiants des autres intégrations). Le pilotage des ampoules n'en dépend pas.",
         "data": {
           "email": "E-mail du compte Nordlux",
           "password": "Mot de passe (laisser vide pour garder celui enregistré)",
@@ -146,7 +146,7 @@
     },
     "bulb_in_bootloader_no_credentials": {
       "title": "Nordlux : « {name} » est bloquée en mode mise à jour",
-      "description": "L'ampoule « {name} » ({address}) annonce son bootloader de mise à jour au lieu de son firmware normal : une mise à jour précédente a été interrompue. L'ampoule reste donc éteinte et ne répond plus.\n\nPour la réparer, le firmware doit être téléchargé depuis le compte Nordlux : enregistrez d'abord vos identifiants dans Configurer → « Mises à jour du firmware (compte Nordlux) », puis, une minute plus tard environ, cliquez sur « Installer » dans l'entité « Firmware » de l'ampoule.\n\nCette alerte disparaît dès que l'ampoule revient en fonctionnement normal."
+      "description": "L'ampoule « {name} » ({address}) annonce son bootloader de mise à jour au lieu de son firmware normal : une mise à jour précédente a été interrompue. L'ampoule reste donc éteinte et ne répond plus.\n\nPour la réparer, le firmware doit être téléchargé depuis le compte Nordlux : enregistrez d'abord vos identifiants dans Configurer → « Identifiants du compte Nordlux », puis, une minute plus tard environ, cliquez sur « Installer » dans l'entité « Firmware » de l'ampoule.\n\nCette alerte disparaît dès que l'ampoule revient en fonctionnement normal."
     },
     "bulb_unresponsive": {
       "title": "Nordlux : « {name} » ne répond plus",

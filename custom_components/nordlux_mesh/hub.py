@@ -14,6 +14,7 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
@@ -27,6 +28,28 @@ from .mesh import (
 from .nxadd import NX_COMPANY, parse_nx_mfr
 
 _LOGGER = logging.getLogger(__name__)
+# Préfixe des adresses Bluetooth des ampoules Nordlux vues jusqu'ici (Candle DIM, E27 SMD).
+NX_OUI = "E4:98:BB"
+_adv_logged: dict[str, tuple] = {}
+
+
+def _log_adv(si: bluetooth.BluetoothServiceInfoBleak, info: dict | None) -> None:
+    """Diagnostic (DEBUG) : contenu des annonces d'une ampoule Nordlux, écrit à chaque changement. Sert à
+    décoder les modèles dont les données fabricant 0x6E78 ne sont pas reconnues (E27 SMD fw 10 : jamais
+    décodées, constaté le 14/12/2026)."""
+    if NX_COMPANY not in si.manufacturer_data and not si.address.upper().startswith(NX_OUI):
+        return
+    content = (tuple(sorted((k, bytes(v).hex()) for k, v in si.manufacturer_data.items())),
+               tuple(sorted((k, bytes(v).hex()) for k, v in si.service_data.items())),
+               tuple(sorted(si.service_uuids)), si.name, si.connectable)
+    if _adv_logged.get(si.address) == content:
+        return
+    _adv_logged[si.address] = content
+    _LOGGER.debug("Annonce %s (%s dBm, via %s, %s) : nom %r, fabricant %s, service_data %s, services %s ; "
+                  "décodée : %s", si.address, si.rssi, si.source,
+                  "connectable" if si.connectable else "non connectable", si.name,
+                  {f"0x{k:04X}": v for k, v in content[0]} or "-", dict(content[1]) or "-",
+                  list(content[2]) or "-", info if info else "non reconnue")
 
 
 def _addrs(unicasts) -> str:
@@ -57,25 +80,52 @@ def entry_value(entry: ConfigEntry, key: str, default: Any = None) -> Any:
     return entry.options.get(key, entry.data.get(key, default))
 
 
-def adv_info(hass: HomeAssistant) -> dict[int, dict[str, Any]]:
-    """Ampoules configurées visibles, d'après leurs annonces (données 0x6E78), indexées par adresse unicast :
-    mac, rssi, source (adaptateur ou proxy qui la reçoit), code du modèle, version du firmware."""
-    out: dict[int, dict[str, Any]] = {}
-    for si in bluetooth.async_discovered_service_info(hass, connectable=False):
-        info = parse_nx_mfr(si.manufacturer_data.get(NX_COMPANY))
-        if not info or not info["configured"]:
-            continue
-        prev = out.get(info["addr"])
-        if prev is None or si.rssi > prev["rssi"]:
-            out[info["addr"]] = {"mac": si.address.upper(), "rssi": si.rssi, "source": si.source,
-                                 "code": info["beacon"], "version": info["version"]}
+def known_macs(hass: HomeAssistant, entry: ConfigEntry, unicasts: list[int]) -> dict[str, int]:
+    """Adresse Bluetooth -> adresse unicast des ampoules dont la MAC est connue : enregistrée à l'ajout (compte
+    ou Home Assistant), sinon dans la fiche de l'appareil."""
+    meta = entry_value(entry, CONF_META, {}) or {}
+    devices = {ident: device for device in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+               for domain, ident in device.identifiers if domain == DOMAIN}
+    out: dict[str, int] = {}
+    for unicast in unicasts:
+        mac = (meta.get(f"0x{unicast:04X}") or {}).get("mac")
+        if not mac and (device := devices.get(f"{entry.entry_id}_{unicast:04x}")) is not None:
+            mac = next((v for kind, v in device.connections if kind == dr.CONNECTION_BLUETOOTH), None)
+        if mac:
+            out[mac.upper()] = unicast
     return out
 
 
-def mac_of_unicast(hass: HomeAssistant, unicast: int) -> str | None:
-    """Adresse BLE de l'ampoule qui annonce (données 0x6E78) cette adresse unicast, si elle est visible."""
-    found = adv_info(hass).get(unicast)
-    return found["mac"] if found else None
+def adv_info(hass: HomeAssistant, macs: dict[str, int] | None = None) -> dict[int, dict[str, Any]]:
+    """Ampoules configurées visibles, d'après leurs annonces (données 0x6E78), indexées par adresse unicast :
+    mac, rssi, source (adaptateur ou proxy qui la reçoit), code du modèle, version du firmware.
+
+    L'adresse unicast vient de l'annonce, sinon de `macs` (adresse Bluetooth -> unicast) : les E27 SMD
+    annoncent 0000 à la place de leur adresse. Leur annonce ne donne pas non plus la version : les octets lus
+    comme « 27.3 » restent identiques en fw 10 et en fw 27.3 (constaté le 14/12/2026). La version n'est donc
+    retenue que pour une annonce qui porte l'adresse mesh (None sinon)."""
+    out: dict[int, dict[str, Any]] = {}
+    for si in bluetooth.async_discovered_service_info(hass, connectable=False):
+        info = parse_nx_mfr(si.manufacturer_data.get(NX_COMPANY))
+        _log_adv(si, info)
+        if not info or not info["configured"]:
+            continue
+        addr = info["addr"] or (macs or {}).get(si.address.upper())
+        if not addr:
+            continue
+        prev = out.get(addr)
+        if prev is None or si.rssi > prev["rssi"]:
+            out[addr] = {"mac": si.address.upper(), "rssi": si.rssi, "source": si.source,
+                         "code": info["beacon"], "version": info["version"] if info["addr"] else None}
+    return out
+
+
+def mac_of_unicast(hass: HomeAssistant, entry: ConfigEntry, unicast: int) -> str | None:
+    """Adresse BLE de l'ampoule : celle qui annonce (données 0x6E78) cette adresse unicast si elle est visible,
+    sinon celle enregistrée."""
+    macs = known_macs(hass, entry, [unicast])
+    found = adv_info(hass, macs).get(unicast)
+    return found["mac"] if found else next(iter(macs), None)
 
 
 async def async_remove_light(hass: HomeAssistant, entry: ConfigEntry, unicast: int,
@@ -83,7 +133,7 @@ async def async_remove_light(hass: HomeAssistant, entry: ConfigEntry, unicast: i
     """Réinitialise l'ampoule (si demandé, au mieux) et renvoie (nouvelles options sans elle, erreur de réinitialisation).
 
     La suppression n'est jamais bloquée : si aucun proxy n'est joignable, l'erreur est renvoyée à l'appelant."""
-    mac = mac_of_unicast(hass, unicast)
+    mac = mac_of_unicast(hass, entry, unicast)
     reset_error: str | None = None
     if reset:
         try:
@@ -210,12 +260,13 @@ class NordluxMeshHub:
                 await self.link.close(clear_cache=True)
             yield
 
-    async def async_read_lightness(self, unicasts: list[int]) -> dict[int, int | None]:
-        """Luminosité réelle (%) de chaque ampoule ; None si pas de réponse.
+    async def async_read_states(self, unicasts: list[int]) -> tuple[dict[int, int | None], dict[int, int]]:
+        """Luminosité réelle (%) de chaque ampoule (None si pas de réponse), et température présente des
+        ampoules qui ont répondu (800 + teinte en %, de 801 à 900 ; 900 pour une ampoule à teinte fixe).
 
         Toutes les ampoules sont interrogées d'un coup et les réponses attendues ensemble ; les muettes sont
         interrogées encore READ_RETRIES fois."""
-        async def _read(link: ProxyLink) -> dict[int, int | None]:
+        async def _read(link: ProxyLink) -> tuple[dict[int, int | None], dict[int, int]]:
             got: dict[int, bytes] = {}
             todo = list(unicasts)
             for attempt in range(1 + READ_RETRIES):
@@ -226,8 +277,9 @@ class NordluxMeshHub:
                 if not todo:
                     break
                 _LOGGER.debug("Lecture : pas de réponse de %s (essai %d)", _addrs(todo), attempt + 1)
-            return {u: (int.from_bytes(got[u][0:2], "little") if u in got and len(got[u]) >= 4 else None)
-                    for u in unicasts}
+            ok = {u: s for u, s in got.items() if len(s) >= 4}
+            return ({u: (int.from_bytes(ok[u][0:2], "little") if u in ok else None) for u in unicasts},
+                    {u: int.from_bytes(s[2:4], "little") for u, s in ok.items()})
         return await self.run(_read, needed=4 + (1 + READ_RETRIES) * len(unicasts))
 
     async def async_command(self, dst: int, builders: list[Builder]) -> bytes | None:

@@ -2,85 +2,23 @@
 
 Intégration Home Assistant pour piloter **localement**, sans le cloud Nordlux, les ampoules **Nordlux Smart Light** en Bluetooth Mesh (puce Phyplus PHY6222).
 
-> **Statut : 0.10.10** : commandes plus fiables quand l'ampoule visée n'est pas celle connectée au proxy, et pour plusieurs ampoules à la fois ([issue #1](https://github.com/ludovicalchi/ha-nordlux-mesh/issues/1)). Plusieurs idées viennent du fork [ljndk/nordlux-mesh](https://github.com/ljndk/nordlux-mesh), réécrites ici. **Testée le 14/12/2026** dans Home Assistant 2026.12.2, via un proxy ESPHome, sur 3 ampoules d'une même pièce (Candle DIM fw 27.3 et deux E27 SMD fw 10) : lecture des 3 états en 0,6 s, commandes isolées et commandes de groupe (3 ampoules en un appel) toutes confirmées dès le premier envoi, en 0,1 à 0,9 s, y compris pour les ampoules jointes par relais. Les renvois n'ont pas encore été observés en situation réelle : ils ont été vérifiés dans une simulation avec 40 à 50 % de messages perdus.
-> - **Renvoi des commandes sans confirmation** : une commande est confirmée quand l'ampoule répond par l'écho des valeurs envoyées. Constaté le 14/12/2026 sur Candle DIM (fw 27.3) et E27 SMD (fw 10) : la réponse à un Light CTL Set « Nordlux » n'est pas l'état réel, mais l'écho du message (allumer → `0000 1027`). Sinon, elle est renvoyée jusqu'à 2 fois, avec le même identifiant de transaction (TID) : une ampoule qui l'avait déjà reçue n'en tient pas compte. Le relais par l'ampoule connectée perd en effet des messages.
-> - **Commandes regroupées** : les commandes émises à moins de 50 ms d'intervalle, par exemple toutes les lampes d'un groupe Home Assistant, partent ensemble, puis les réponses sont attendues ensemble. Les ampoules changent presque en même temps, au lieu d'attendre jusqu'à 3 s chacune. Une commande remplacée par une plus récente pour la même ampoule, avant son envoi, n'est plus envoyée.
-> - **Lectures d'état en parallèle** : toutes les ampoules sont interrogées d'un coup, et celles qui n'ont pas répondu une seconde fois.
-> - **Une ampoule muette reste disponible** : Home Assistant n'envoie aucune commande à une entité « Indisponible », et les commandes étaient donc perdues sans message. L'entité garde son dernier état, l'attribut `responding` passe à `false`, et une alerte apparaît dans Réparations.
-> - **Réponses en retard jetées** avant chaque envoi : une réponse tardive à une commande précédente n'est plus prise pour la réponse à la suivante.
-> - **Lien réutilisé qui ne relaie plus** : si aucune ampoule ne répond sur un lien déjà ouvert, il est rouvert et la commande renvoyée.
-> - **Nouvelle action de diagnostic `nordlux_mesh.sniff`** : voir « Fonctionnement ».
-> - **Fiche de l'appareil** : plus d'avertissement de dépréciation dans les logs de Home Assistant 2026.12 (`DeviceInfo` construit en une fois).
->
-> **0.10.9** : l'entité « Firmware » affiche l'icône standard des mises à jour de Home Assistant, qui change selon l'état (à jour, mise à jour disponible, installation), au lieu du logo de l'intégration. Testée le 28/11/2026.
->
-> **0.10.8** : l'intégration a désormais une icône. Elle est fournie dans `custom_components/nordlux_mesh/brand/`, une possibilité offerte depuis Home Assistant 2026.3. Elle apparaît dans la liste des intégrations, et devant l'entité « Firmware ». C'est une icône originale, sans rapport avec le logo de Nordlux : l'intégration n'est pas officielle. Testée le 28/11/2026 dans Home Assistant 2026.11 : l'icône s'affiche aux deux endroits.
->
-> **0.10.7** : plus d'erreur « Invalid handle » à la première tentative de chaque lecture ou commande. Les ampoules décalent leur table Bluetooth (GATT) de 24 handles à chaque connexion : la table n'est donc plus jamais réutilisée depuis le cache. Elle est redécouverte à chaque connexion, ce qui prend environ 1 s, et le cache est vidé à chaque déconnexion. Testée le 28/11/2026 : c'est efficace tant que la connexion se termine normalement. Si l'ampoule coupe elle-même la connexion (signal faible), le cache de l'ESP32 reste périmé : réglez le proxy ESPHome avec `cache_services: false` (voir le YAML d'exemple). Avec ce réglage, testé le 28/11/2026, toutes les lectures réussissent du premier coup, en 2 à 3,5 s de connexion.
->
-> **0.10.6, testée** le 28/11/2026 : **flashage depuis Home Assistant réussi via un proxy ESPHome** (ESP32 classique à 80 MHz), sur une Candle DIM restée en mode mise à jour. Un clic sur « Installer » a suffi. L'image 27.3 est passée en 323 s, sans aucun bloc rejeté, à 50 ms entre paquets. L'ampoule est revenue avec ses clés et son adresse, et la réparation a disparu.
-> - Rythme d'envoi adaptatif : via un proxy ESPHome, les écritures sans réponse n'ont aucun contrôle de flux. Envoyés trop vite, environ un paquet tous les 30 ms, 10 à 20 paquets par seconde sont perdus. Le bloc arrive alors incomplet et le bootloader le rejette. L'envoi démarre à 50 ms entre paquets, et cet écart double après chaque bloc rejeté, jusqu'à 250 ms.
-> - Pas encore testé : la mise à jour d'une ampoule en fonctionnement normal vers une version plus récente, faute de nouvelle version publiée. Le passage en mode mise à jour a toutefois été validé depuis Home Assistant au premier essai de la 0.10.2.
->
-> **0.10.5, réparation vérifiée** (réparation « bloquée en mode mise à jour » et bouton « Installer » affichés le 28/11/2026 ; le flashage échouait encore à cause des pertes de paquets) : flashage par blocs de 16×(MTU−3) octets dès le départ, comme depuis le PC. L'essai d'un bloc plus court faisait rejeter tous les blocs suivants par le bootloader. L'installation tourne en tâche de fond : fermer le navigateur ne la coupe plus.
-> - **Ampoule bloquée en mode mise à jour** (mise à jour interrompue, ampoule éteinte) : elle est détectée à chaque lecture, grâce à l'annonce du bootloader. Une réparation « … est bloquée en mode mise à jour » apparaît dans Paramètres → Réparations. L'entité « Firmware » affiche « mode mise à jour » avec le bouton « Installer » : un clic reflashe le dernier firmware publié. Sans identifiants Nordlux enregistrés, la réparation indique d'abord comment les saisir.
->
-> **0.10.4, vérifiée** : une ampoule restée en mode mise à jour, et donc sans annonce mesh, peut être réparée depuis Home Assistant, même après un redémarrage. Son adresse Bluetooth, son modèle et son firmware sont repris de la fiche de l'appareil, et l'entité « Firmware » reste toujours disponible.
->
-> **0.10.3** : correction de l'installation du firmware via un proxy ESPHome. Le premier essai, le 28/11/2026, a échoué sur la détection de la taille des blocs. Le bootloader attend des blocs de 16×(MTU−3) octets. Reprise automatique (3 essais) en cas d'erreur Bluetooth, et paquets espacés de 20 ms. Pas encore testée dans Home Assistant.
->
-> **0.10.2, démarrage vérifié** : si le cloud refuse les identifiants enregistrés (mot de passe changé dans l'app, par exemple), Home Assistant affiche « Nouvelle authentification requise ». Ce cas n'a pas encore été testé. Correction d'un appel déprécié du registre des appareils.
->
-> **0.10.1** : mise à jour du firmware depuis Home Assistant. Vérification quotidienne auprès du compte Nordlux, et installation par le proxy Bluetooth.
-> - **Vérification testée** le 28/11/2026 : l'entité « Firmware » affiche « À jour » (27.3, « Bug fixes and improvements. »).
-> - Passage en mode mise à jour et flashage validés le 28/11/2026 depuis un PC sur une Candle DIM : 194 s, clés et adresse conservées.
-> - L'installation depuis Home Assistant, à travers un proxy ESPHome, n'a pas encore été testée.
->
-> **0.9.0, testée** : une ampoule injoignable devient « Indisponible », au lieu de l'alerte « ne répond plus » ; l'alerte « Aucun proxy Bluetooth disponible » est conservée.
->
-> **0.8.2** : alertes testées dans Home Assistant (ampoule coupée à l'interrupteur, perte du proxy).
->
-> **0.8.1, testée** le 27/11/2026 dans Home Assistant, sur une Candle DIM :
-> - **Fiche de l'appareil :** modèle Candle DIM (`nx00626222`), firmware 27.3 et adresse Bluetooth.
-> - **Capteurs de diagnostic :**
->   - Signal Bluetooth, en dBm, avec le proxy qui reçoit l'ampoule ;
->   - Dernière réponse ;
->   - Origine, avec le modèle et la plage de température de couleur, complétés depuis les annonces de l'ampoule.
->
->
-> **0.7.1, testée** le 27/11/2026 : lecture de l'état toutes les 2 minutes, au lieu de 5.
-> - Un écart entre l'affichage de Home Assistant (20 %) et l'ampoule (44 %) a été corrigé automatiquement à la lecture suivante.
-> - La lecture suit aussi les réglages faits dans l'app Nordlux : 30 % réglé dans l'app, 29 lu.
->
-> **0.7.0, testée** le 27/11/2026 : lecture de l'état réel des ampoules (Light CTL Get), toutes les 5 minutes.
-> - Une extinction envoyée hors de Home Assistant, depuis un PC, a été affichée à la lecture suivante.
-> - La lecture avait aussi été vérifiée depuis un PC : éteinte, allumée, et après une coupure à l'interrupteur.
->
-> **0.6.0, testée** du 22 au 26/11/2026, dans Home Assistant 2026.11 (Container), via un ESP32 proxy Bluetooth ESPHome, sur une Candle DIM (`nx00626222`, firmware 27.3). Vérifié visuellement dans Home Assistant :
-> - extinction, rallumage et luminosité, avec l'interrupteur standard ;
-> - ajout d'une ampoule réinitialisée sans l'app ;
-> - suppression par le bouton de l'appareil : l'ampoule clignote, quitte le réseau, et son appareil disparaît ;
-> - nettoyage des appareils orphelins ;
-> - mise à jour de la liste depuis le compte Nordlux (compte à une seule maison).
->
-> Les commandes reprennent celles du script de référence du dépôt [nordlux-phy-ota](https://github.com/ludovicalchi/nordlux-phy-ota).
->
-> **Non testé à ce jour :**
-> - les autres modèles d'ampoule ;
-> - la température de couleur ;
-> - l'ajout initial depuis le compte, déroulé de bout en bout ;
-> - la suppression quand aucun proxy n'est joignable ;
-> - un compte à plusieurs maisons.
-
 ## Fonctionnalités
 
-- Une entité `light` par ampoule : marche/arrêt et luminosité (avec transition), avec relecture périodique de l'état réel.
+- Une entité `light` par ampoule : marche/arrêt, luminosité (avec transition) et, pour les modèles à blanc réglable, teinte (température de couleur), avec relecture périodique de l'état réel.
 - Connexion au réseau mesh via le Bluetooth de Home Assistant : adaptateur local ou **proxy Bluetooth ESPHome** en mode actif.
 - Configuration automatique depuis le compte Nordlux (clés, ampoules et proxys), ou saisie manuelle.
 - Ajout d'une ampoule réinitialisée directement depuis Home Assistant, sans l'app Nordlux, et suppression avec réinitialisation à distance.
+- Mise à jour du firmware depuis Home Assistant (entité « Firmware »), y compris pour une ampoule restée bloquée en mode mise à jour.
+- Alertes dans Réparations : ampoule qui ne répond plus, aucun proxy Bluetooth disponible, ampoule bloquée en mode mise à jour.
 - Aucune dépendance au cloud une fois les clés du réseau connues.
 
-**Non géré pour l'instant** : la température de couleur (le format est connu mais n'a pas été validé sur un modèle à blanc réglable), et les groupes et pièces Nordlux.
+**Non géré pour l'instant** : les groupes et pièces Nordlux.
+
+**Testé** sur Candle DIM (fw 27.3) et E27 SMD (fw 10), via un proxy Bluetooth ESPHome, avec ou sans le bridge Nordlux allumé. **Non testé à ce jour** :
+- les autres modèles d'ampoule ;
+- l'ajout initial depuis le compte, déroulé de bout en bout ;
+- la suppression quand aucun proxy n'est joignable ;
+- un compte à plusieurs maisons.
 
 ## Prérequis
 
@@ -158,11 +96,11 @@ L'installation manuelle reste possible : copiez `custom_components/nordlux_mesh/
 3. Si le compte a plusieurs maisons, choisissez-en une.
 4. Vérifiez la liste des proxys et des ampoules, modifiable, puis validez.
 
-Le mot de passe n'est **pas enregistré** : seules les clés du réseau mesh, les proxys et les ampoules sont conservés. Après la configuration, l'intégration n'utilise plus du tout le cloud.
+L'e-mail et le mot de passe sont **enregistrés** dans Home Assistant, non chiffrés comme les identifiants des autres intégrations. Ils resservent, sans nouvelle saisie, pour la mise à jour depuis le compte et pour la vérification quotidienne du firmware. Pour les modifier ou les oublier : Configurer → **Identifiants du compte Nordlux**. Le cloud n'est alors plus utilisé du tout. Le pilotage des ampoules, lui, ne passe jamais par le cloud.
 
 Pour dialoguer avec le cloud, l'intégration utilise les clés d'API codées en dur dans l'app Android Nordlux (v2.6.2). Ces clés sont les mêmes pour tous les utilisateurs et ne donnent accès à aucun compte sans son e-mail et son mot de passe. Si une future version de l'app en change, l'assistant cessera de fonctionner jusqu'à une mise à jour de l'intégration. La saisie manuelle restera alors possible.
 
-**Nouvelle ampoule ajoutée dans l'app** : dans l'intégration, ouvrez **Configurer → Mettre à jour depuis mon compte Nordlux**. Les noms déjà choisis sont conservés.
+**Nouvelle ampoule ajoutée dans l'app** : dans l'intégration, ouvrez **Configurer → Mettre à jour depuis mon compte Nordlux**. Les noms déjà choisis sont conservés. Les identifiants enregistrés sont réutilisés : ils ne sont demandés que s'il n'y en a pas, ou si le compte les refuse, et ceux saisis sont alors enregistrés.
 
 ### Ajouter une ampoule sans l'app
 
@@ -211,7 +149,11 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
   |---|---|---|---|
   | Allumer | 0 | 10000 | 0 |
   | Éteindre | 0 | 15000 | 0 |
-  | Luminosité | pourcentage 0–100 | 800 + teinte en % (900 par défaut) | 400 ms |
+  | Luminosité | pourcentage 1–100 | 901 (garder la teinte) | 400 ms |
+  | Teinte (app) | 101 (garder la luminosité) | 800 + teinte en %, de 801 à 900 | 400 ms |
+
+  - Écoute de l'app le 14/12/2026 (action `sniff`) : **lightness 101 et température 901 veulent dire « ne pas changer »**. Le curseur de luminosité de l'app envoie 1 à 100 avec la température 901, et son curseur de teinte 101 avec une température de 801 à 900.
+  - L'app envoie ses messages sans demander de réponse (Light CTL Set Unacknowledged, `825f`), et chaque réglage de luminosité ou de teinte deux fois. Pour une pièce, elle envoie allumer ou éteindre une seule fois, à l'adresse de groupe `0xC000`. Les curseurs, eux, visent chaque ampoule.
 
 - **L'état réel est relu** toutes les 2 minutes, et 20 s après le démarrage, sur une seule connexion au proxy pour toutes les ampoules.
   - La lecture utilise la *present lightness* de **Light CTL Status** : la luminosité en %, 0 quand l'ampoule est éteinte.
@@ -220,9 +162,10 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
   - Après une commande, l'affichage change aussitôt, puis la lecture suivante le confirme ou le corrige.
   - Si l'ampoule ne répond pas à une lecture isolée, le dernier état connu est conservé.
   - L'entité s'affiche avec un interrupteur standard.
+- **Teinte** : l'ampoule code la teinte de 1 à 100 % (température 801 à 900). L'intégration la convertit linéairement en kelvins sur la plage du modèle (catalogue de l'app, ou attribut `color_temperature_range` du capteur « Origine »), 1 % correspondant à la teinte la plus chaude et 100 % à la plus froide (vérifié le 14/12/2026 sur une E27 SMD fw 10 : 6500 K demandé depuis Home Assistant → température 900, lumière froide, luminosité inchangée). Le modèle vient de l'ajout de l'ampoule ou de ses annonces Bluetooth.
 - **Fiche de l'appareil** :
   - **Modèle** : nom du catalogue de l'app, par exemple « Candle DIM », avec son type `nx00626222`.
-  - **Firmware et adresse Bluetooth** : lus dans les annonces de l'ampoule, sans connexion, et tenus à jour.
+  - **Firmware et adresse Bluetooth** : lus dans les annonces de l'ampoule, sans connexion, et tenus à jour. Une annonce est reliée à son ampoule par l'adresse mesh qu'elle contient, ou à défaut par l'adresse Bluetooth connue. Les E27 SMD annoncent `0000` à la place de leur adresse mesh, et leur annonce ne donne pas la version : les octets de version restent identiques en fw 10 et en fw 27.3 (constaté le 14/12/2026). Pour ces ampoules, la version affichée est la plus récente entre celle enregistrée après un flashage depuis Home Assistant et celle du compte Nordlux.
   - **Pièce Nordlux** : proposée comme zone, pour les ampoules venant du compte.
 - **Capteurs de diagnostic** :
   - **Signal Bluetooth** : RSSI, avec le proxy qui reçoit l'ampoule.
@@ -234,7 +177,7 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
 
     Ses attributs donnent l'adresse mesh, la plage de température de couleur du modèle, et le firmware et la pièce connus à l'enregistrement.
 - **Mise à jour du firmware** : une entité « Firmware » par ampoule, l'entité de mise à jour standard de Home Assistant.
-  - **Vérification** : avec les identifiants enregistrés via Configurer → **Mises à jour du firmware (compte Nordlux)**, l'intégration demande au cloud, une fois par jour, la dernière version publiée pour chaque modèle (`getOTAInfo`). Le mot de passe est enregistré dans Home Assistant.
+  - **Vérification** : avec les identifiants du compte enregistrés, à l'ajout depuis le compte, par la mise à jour depuis le compte ou via Configurer → **Identifiants du compte Nordlux**, l'intégration demande au cloud, une fois par jour, la dernière version publiée pour chaque modèle (`getOTAInfo`). Le mot de passe est enregistré dans Home Assistant.
   - **Identifiants refusés** (mot de passe modifié dans l'app, par exemple) : Home Assistant affiche « Nouvelle authentification requise ». On saisit le nouveau mot de passe, et la vérification reprend environ une minute plus tard. Le pilotage des ampoules n'est pas concerné. Une coupure réseau ou un cloud indisponible ne déclenche pas cette demande : seulement un avertissement dans les journaux.
   - **Installation** : le bouton « Installer » affiche une barre de progression et se déroule en 4 étapes.
     1. Téléchargement de l'image, vérifiée par son MD5.
@@ -247,7 +190,7 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
 - **Commandes** : chaque commande est confirmée par la réponse de l'ampoule (Light CTL Status), qui est l'écho des valeurs envoyées et non l'état réel. Seule la lecture (Light CTL Get) donne l'état réel. Sans confirmation, elle est renvoyée jusqu'à 2 fois avec le même TID : une ampoule qui l'avait déjà reçue n'en tient pas compte. Les commandes émises ensemble (groupe Home Assistant) sont écrites à la suite, à 50 ms d'intervalle, puis leurs réponses attendues ensemble.
   - Une seule ampoule est connectée au proxy Bluetooth. Elle relaie les messages aux autres par la radio mesh, et ce relais perd des messages : c'est la raison des renvois.
 - **Ampoule injoignable** : après 3 lectures de suite sans réponse, soit environ 6 minutes, une **alerte « … ne répond plus »** apparaît dans Paramètres → Réparations. Elle disparaît à la première réponse.
-  - L'entité reste **disponible**, avec son dernier état connu, et son attribut `responding` passe à `false`. Home Assistant n'envoie en effet aucune commande à une entité « Indisponible » : les commandes seraient perdues sans message (jusqu'à la 0.10.9).
+  - L'entité reste **disponible**, avec son dernier état connu, et son attribut `responding` passe à `false`. Home Assistant n'envoie en effet aucune commande à une entité « Indisponible » : les commandes seraient perdues sans message.
   - Causes possibles : hors tension, hors de portée, ou réinitialisée ou ajoutée ailleurs.
   - Cela vaut aussi quand l'ampoule éteinte était le seul proxy mesh joignable.
   - Le capteur « Dernière réponse » indique depuis quand elle ne répond plus.
@@ -255,6 +198,7 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
 - **Diagnostic : action `nordlux_mesh.sniff`** (Outils de développement → Actions), reprise du fork [ljndk/nordlux-mesh](https://github.com/ljndk/nordlux-mesh). Pendant la durée choisie (30 s par défaut, 120 s au plus), elle renvoie tous les messages mesh que l'ampoule connectée entend et relaie : source, destination, opcode et paramètres, pour ceux chiffrés avec les clés du réseau.
   - Chaque message porte aussi son **TTL** et son **SEQ**. Un message relayé garde sa source et son SEQ, mais son TTL baisse d'un cran à chaque relais. L'écart avec le TTL d'envoi donne donc le nombre de relais traversés (Home Assistant envoie avec un TTL de 5), et un même couple source + SEQ reçu plusieurs fois montre qu'il est arrivé par plusieurs chemins. Utile pour savoir si le bridge Nordlux relaie.
   - Usage : la lancer, puis piloter les ampoules depuis l'app Nordlux, pour voir à quelle adresse et sous quelle forme l'app envoie ses commandes.
+  - Chaque message capté est écrit dans le journal au fil de l'écoute (niveau DEBUG, « Sniff {…} »), et la liste complète à la fin (niveau INFO). Un client qui coupe l'appel avant la fin l'interrompt, et la réponse est alors perdue : avec un client limité à 60 s d'attente (cas d'un client MCP le 14/12/2026), choisir au plus 40 s, ou relire les lignes DEBUG.
   - Les commandes et lectures de Home Assistant attendent la fin de l'écoute. La connexion est ensuite fermée, et la commande suivante rétablit le filtre normal du proxy.
 - **Anti-rejeu** : chaque message mesh porte un numéro de séquence qui ne doit jamais être réutilisé pour une même adresse source. L'intégration le réserve par blocs et l'enregistre dans le stockage de Home Assistant. Le prochain numéro reprend toujours au-delà du dernier bloc réservé, y compris après un redémarrage. N'utilisez pas la même adresse source dans un autre outil.
 - La connexion au proxy est ouverte à la demande et fermée après 30 s d'inactivité, pour ne pas occuper durablement les connexions limitées d'un proxy ESPHome.

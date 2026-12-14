@@ -55,6 +55,20 @@ def light_origin(entry: ConfigEntry, unicast: int) -> str:
     return ORIGIN_UNKNOWN
 
 
+def newest_version(*versions: str | None) -> str | None:
+    """La plus récente des versions connues (une version illisible ne compte que faute d'autre)."""
+    known = [v for v in versions if v]
+    readable = []
+    for v in known:
+        try:
+            readable.append((tuple(int(x) for x in v.split(".")), v))
+        except ValueError:
+            pass
+    if readable:
+        return max(readable)[1]
+    return known[0] if known else None
+
+
 def light_device_info(entry: ConfigEntry, name: str, unicast: int) -> DeviceInfo:
     meta = light_meta(entry, unicast)
     model = model_info(meta.get("beacon"))
@@ -68,8 +82,8 @@ def light_device_info(entry: ConfigEntry, name: str, unicast: int) -> DeviceInfo
     }
     if model:
         fields["model_id"] = model[1]
-    if meta.get("version"):
-        fields["sw_version"] = meta["version"]
+    # Pas de sw_version ici : réappliquée à chaque démarrage, la version du compte (souvent ancienne)
+    # écraserait celle écrite après un flashage. La fiche est tenue à jour dans __init__._async_update_devices.
     if meta.get("room"):
         fields["suggested_area"] = meta["room"]
     if meta.get("mac"):
