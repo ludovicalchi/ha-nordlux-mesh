@@ -260,7 +260,7 @@ class NordluxMeshHub:
             self._alloc_seq,
         )
         # Le filtre du proxy laisse aussi passer ce qui est adressé au groupe de la maison : les ampoules
-        # répondent à un message de groupe en publiant leur statut vers 0xC000, pas vers notre adresse.
+        # qui publient leur statut après un message de groupe l'envoient à 0xC000, pas à notre adresse.
         self.link = ProxyLink(self.net, self._connect, extra_filter=[HOUSE_GROUP])
         _LOGGER.debug("Hub Nordlux prêt : src 0x%04X, SEQ %d, proxys %s", self.net.src, self._seq, self.proxies)
 
@@ -376,9 +376,10 @@ class NordluxMeshHub:
                 want = {c.dst: 1 for c in todo}
                 if attempt == 0 and group:
                     # Un seul message pour toutes les ampoules, avec son propre TID : elles changent ensemble.
-                    # Elles ne répondent pas à un message de groupe : les E27 publient leur nouvel état vers
-                    # 0xC000, la Candle DIM rien. L'état de celles qui n'ont rien publié est lu une fois la
-                    # transition finie ; celles qui ne l'ont pas appliqué reçoivent ensuite leur propre message.
+                    # Elles ne répondent pas à un message de groupe : certaines publient leur nouvel état
+                    # vers 0xC000, d'autres rien (cela ne dépend pas du modèle). L'état de celles qui n'ont
+                    # rien publié est lu une fois la transition finie ; celles qui ne l'ont pas appliqué
+                    # reçoivent ensuite leur propre message.
                     items = [(HOUSE_GROUP, p[:8] + bytes([link.next_tid()]) + p[9:]) for p in group]
                     _LOGGER.debug("Même commande pour toutes les ampoules : envoi au groupe 0x%04X", HOUSE_GROUP)
                     settle = GROUP_SETTLE_S + max(transition_seconds(p[9]) for p in group)
