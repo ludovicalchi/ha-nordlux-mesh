@@ -26,7 +26,7 @@ from .const import (
     CONF_APPKEY, CONF_DEVICES, CONF_HOUSE, CONF_IV_INDEX, CONF_META, CONF_NETKEY, CONF_PROXIES, CONF_SRC,
     DEFAULT_SRC, DOMAIN,
 )
-from .hub import parse_devices
+from .hub import merge_meta, parse_devices
 from .mesh import k3
 from .nxadd import NX_COMPANY, NX_WRITE, model_info, next_free_address, nx_config_messages, parse_nx_mfr
 
@@ -482,8 +482,11 @@ class NordluxMeshOptionsFlow(OptionsFlow):
         if user_input is not None:
             data = _validate_common(user_input, errors)
             if not errors:
-                # Informations du compte pour ses ampoules ; celles ajoutées sans l'app gardent les leurs.
-                data[CONF_META] = {**(self._current().get(CONF_META) or {}), **house.meta()}
+                # Informations du compte pour ses ampoules ; celles ajoutées sans l'app gardent les leurs. Une
+                # ancienne adresse du compte (ampoule réinitialisée puis rajoutée) est oubliée, sinon elle
+                # passerait pour une ampoule non visée et empêcherait l'envoi au groupe (issue #1).
+                data[CONF_META] = merge_meta(self._current().get(CONF_META) or {}, house.meta(),
+                                             {u for _, u in parse_devices(data[CONF_DEVICES])})
                 if self._creds:
                     # Nouveaux identifiants enregistrés en même temps que les options : un seul rechargement.
                     self.hass.config_entries.async_update_entry(

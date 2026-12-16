@@ -157,6 +157,13 @@ async def async_remove_light(hass: HomeAssistant, entry: ConfigEntry, unicast: i
     }, reset_error
 
 
+def merge_meta(old: dict[str, Any], account: dict[str, Any], listed: set[int]) -> dict[str, Any]:
+    """Informations par ampoule après une mise à jour depuis le compte : celles du compte, plus les anciennes
+    des ampoules ajoutées sans l'app ou encore dans la liste (`listed`)."""
+    kept = {k: v for k, v in old.items() if v.get("source") != "cloud" or int(k, 16) in listed}
+    return {**kept, **account}
+
+
 Builder = Callable[[ProxyLink], bytes]
 
 
@@ -198,7 +205,10 @@ def group_payloads(commands: list[_Command], members: set[int]) -> list[bytes] |
     initial près : une ampoule déjà allumée reçoit alors aussi « allumer », sans effet visible (la
     luminosité reprend sa valeur, puis la luminosité demandée suit). Et que la transition soit courte : la
     confirmation attend sa fin."""
-    if len(commands) < 2 or len(members) < 2 or {c.dst for c in commands} != members:
+    if len(commands) < 2:
+        return None
+    if (targets := {c.dst for c in commands}) != members:
+        _LOGGER.debug("Pas d'envoi au groupe : ampoule(s) connue(s) non visée(s) %s", _addrs(members - targets))
         return None
     longest = max((c.payloads or [] for c in commands), key=len)
     ref = [_without_tid(p) for p in longest]
@@ -206,8 +216,10 @@ def group_payloads(commands: list[_Command], members: set[int]) -> list[bytes] |
         p = c.payloads or []
         extra = len(longest) - len(p)
         if [_without_tid(x) for x in p] != ref[extra:] or not all(_is_on(x) for x in longest[:extra]):
+            _LOGGER.debug("Pas d'envoi au groupe : commandes différentes selon les ampoules")
             return None
     if any(len(p) < 10 or transition_seconds(p[9]) > GROUP_MAX_TRANSITION_S for p in longest):
+        _LOGGER.debug("Pas d'envoi au groupe : transition de plus de %s s", GROUP_MAX_TRANSITION_S)
         return None
     return longest
 
@@ -226,6 +238,7 @@ class NordluxMeshHub:
         self.link: ProxyLink | None = None
         self.coordinator: Any = None  # DataUpdateCoordinator de l'état réel, créé dans __init__.py
         self.last_seen: dict[int, Any] = {}  # adresse unicast -> datetime de la dernière réponse
+        self.on_replies: Callable[[set[int]], None] | None = None  # ampoules ayant répondu à une commande
         self.ota_running: set[int] = set()  # ampoules en cours de flashage (pas d'alerte « mode mise à jour »)
         # Commandes regroupées (async_command) ; seule la plus récente de chaque ampoule est envoyée.
         self._pending: list[_Command] = []
@@ -415,6 +428,8 @@ class NordluxMeshHub:
         for c in batch:
             if not c.fut.done():
                 c.fut.set_result(got.get(c.dst))
+        if got and self.on_replies:
+            self.on_replies(set(got))
 
     def all_lights(self) -> set[int]:
         """Adresses de toutes les ampoules connues : liste de l'intégration et informations du compte."""

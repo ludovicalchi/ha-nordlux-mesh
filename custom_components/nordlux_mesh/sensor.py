@@ -1,5 +1,7 @@
-"""Capteurs de diagnostic par ampoule : signal Bluetooth, dernière réponse, origine (compte Nordlux ou non)."""
+"""Capteurs de diagnostic par ampoule : signal Bluetooth, dernière réponse, origine (compte Nordlux ou non), pièce."""
 from __future__ import annotations
+
+from typing import Any
 
 from homeassistant.components import bluetooth
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
@@ -25,6 +27,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: NordluxConfigEntry,
             NordluxLastResponseSensor(coordinator, entry, name, unicast),
             NordluxOriginSensor(coordinator, entry, name, unicast),
         ]
+        if light_meta(entry, unicast).get("room"):
+            entities.append(NordluxRoomSensor(entry, name, unicast))
     async_add_entities(entities)
 
 
@@ -69,7 +73,7 @@ class NordluxSignalSensor(CoordinatorEntity, _Base):
 
 
 class NordluxLastResponseSensor(CoordinatorEntity, _Base):
-    """Heure de la dernière lecture d'état réussie."""
+    """Heure de la dernière réponse de l'ampoule (lecture d'état ou commande)."""
     _attr_device_class = SensorDeviceClass.TIMESTAMP
 
     def __init__(self, coordinator, entry, name, unicast) -> None:
@@ -86,6 +90,15 @@ class NordluxLastResponseSensor(CoordinatorEntity, _Base):
     @property
     def available(self) -> bool:
         return True
+
+
+class NordluxRoomSensor(_Base):
+    """Pièce de l'ampoule dans l'app, lue dans le compte Nordlux (l'entrée est rechargée à chaque mise à jour)."""
+    _attr_should_poll = False
+
+    def __init__(self, entry, name, unicast) -> None:
+        self._setup(entry, name, unicast, "room")
+        self._attr_native_value = light_meta(entry, unicast)["room"]
 
 
 def _cct_range(model: tuple[str, str, int, int]) -> str:
@@ -105,7 +118,7 @@ class NordluxOriginSensor(CoordinatorEntity, _Base):
         self._setup(entry, name, unicast, "origin")
         self._attr_native_value = light_origin(entry, unicast)
         meta = light_meta(entry, unicast)
-        attrs: dict[str, str] = {"mesh_address": f"0x{unicast:04X}"}
+        attrs: dict[str, Any] = {"mesh_address": f"0x{unicast:04X}"}
         if model := model_info(meta.get("beacon")):
             attrs["model"] = model[0]
             attrs["color_temperature_range"] = _cct_range(model)
@@ -113,6 +126,8 @@ class NordluxOriginSensor(CoordinatorEntity, _Base):
             attrs["firmware_at_registration"] = meta["version"]
         if meta.get("room"):
             attrs["nordlux_room"] = meta["room"]
+        if meta.get("room_number") is not None:
+            attrs["nordlux_room_number"] = meta["room_number"]
         self._attr_extra_state_attributes = attrs
 
     @property

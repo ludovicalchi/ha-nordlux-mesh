@@ -12,7 +12,7 @@ Intégration Home Assistant pour piloter **localement**, sans le cloud Nordlux, 
 - Alertes dans Réparations : ampoule qui ne répond plus, aucun proxy Bluetooth disponible, ampoule bloquée en mode mise à jour.
 - Aucune dépendance au cloud une fois les clés du réseau connues.
 
-**Non géré pour l'instant** : les groupes et pièces Nordlux.
+**Non géré pour l'instant** : le pilotage par pièce Nordlux (la pièce est seulement affichée).
 
 **Testé** sur Candle DIM et E27 SMD (fw 27.3), via un proxy Bluetooth ESPHome, avec ou sans le bridge Nordlux allumé. **Non testé à ce jour** :
 - les autres modèles d'ampoule ;
@@ -169,13 +169,16 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
   - **Pièce Nordlux** : proposée comme zone, pour les ampoules venant du compte.
 - **Capteurs de diagnostic** :
   - **Signal Bluetooth** : RSSI, avec le proxy qui reçoit l'ampoule.
-  - **Dernière réponse** : heure de la dernière lecture d'état réussie.
+  - **Dernière réponse** : heure de la dernière réponse de l'ampoule, à une lecture d'état ou à une commande.
   - **Origine** :
     - « Compte Nordlux » : ampoule connue du cloud lors de la dernière lecture du compte ;
     - « Home Assistant » : ampoule ajoutée sans l'app, par Home Assistant ;
     - « Inconnue » : saisie manuelle.
 
     Ses attributs donnent l'adresse mesh, la plage de température de couleur du modèle, et le firmware et la pièce connus à l'enregistrement.
+
+    Pour une ampoule du compte : `nordlux_room` et `nordlux_room_number` (nom et numéro de la pièce). Ils sont lus à l'ajout et à chaque **Mettre à jour depuis mon compte Nordlux** : relancez cette mise à jour après un changement dans l'app, ou pour les voir sur une installation plus ancienne. Ils sont seulement affichés : les commandes ne s'en servent pas.
+  - **Pièce Nordlux** : pièce de l'ampoule dans l'app, pour les ampoules venant du compte. Si elle change dans l'app, la zone Home Assistant ne suit pas.
 - **Mise à jour du firmware** : une entité « Firmware » par ampoule, l'entité de mise à jour standard de Home Assistant.
   - **Vérification** : avec les identifiants du compte enregistrés, à l'ajout depuis le compte, par la mise à jour depuis le compte ou via Configurer → **Identifiants du compte Nordlux**, l'intégration demande au cloud, une fois par jour, la dernière version publiée pour chaque modèle (`getOTAInfo`). Le mot de passe est enregistré dans Home Assistant.
   - **Identifiants refusés** (mot de passe modifié dans l'app, par exemple) : Home Assistant affiche « Nouvelle authentification requise ». On saisit le nouveau mot de passe, et la vérification reprend environ une minute plus tard. Le pilotage des ampoules n'est pas concerné. Une coupure réseau ou un cloud indisponible ne déclenche pas cette demande : seulement un avertissement dans les journaux.
@@ -188,9 +191,9 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
   - **En cas d'échec** : l'ampoule reste en mode mise à jour, éteinte. Relancez l'installation : l'intégration détecte ce mode et reprend le flashage.
   - **Réinstaller la même version** : action `update.install`, avec `version` égale à la version publiée.
 - **Commandes** : chaque commande est confirmée par la réponse de l'ampoule (Light CTL Status), qui est l'écho des valeurs envoyées et non l'état réel. Seule la lecture (Light CTL Get) donne l'état réel. Sans confirmation, elle est renvoyée jusqu'à 2 fois avec le même TID : une ampoule qui l'avait déjà reçue n'en tient pas compte. Les commandes émises ensemble (groupe Home Assistant) sont écrites à la suite, à 50 ms d'intervalle, puis leurs réponses attendues ensemble.
-- **Envoi au groupe `0xC000`** : quand une même commande vise toutes les ampoules connues (au moins deux), elle part en un seul message au groupe de la maison, comme l'app pour une pièce. Les ampoules changent alors ensemble. Elles ne répondent pas à un message de groupe : les E27 SMD publient leur nouvel état vers `0xC000`, que HA écoute aussi, et la Candle DIM ne publie rien. L'état des ampoules restées silencieuses est lu une fois la transition finie, et celles qui n'ont pas appliqué la commande reçoivent ensuite leur propre message. Au-delà de 2 s de transition, l'envoi reste ampoule par ampoule. Si une seule ampoule est écartée, l'envoi reste ampoule par ampoule, car elle réagirait aussi au message de groupe. Une ampoule absente de l'intégration qui répond au groupe est signalée dans le journal.
+- **Envoi au groupe `0xC000`** : quand une même commande vise toutes les ampoules connues (au moins deux), elle part en un seul message au groupe de la maison, comme l'app pour une pièce. Les ampoules changent alors ensemble. Elles ne répondent pas à un message de groupe : les E27 SMD publient leur nouvel état vers `0xC000`, que HA écoute aussi, et la Candle DIM ne publie rien. L'état des ampoules restées silencieuses est lu une fois la transition finie, et celles qui n'ont pas appliqué la commande reçoivent ensuite leur propre message. Au-delà de 2 s de transition, l'envoi reste ampoule par ampoule. Si une seule ampoule est écartée, l'envoi reste ampoule par ampoule, car elle réagirait aussi au message de groupe. Une ampoule absente de l'intégration qui répond au groupe est signalée dans le journal. Le journal DEBUG donne la raison quand le groupe n'est pas utilisé (« Pas d'envoi au groupe : … »). Si la raison est l'ancienne adresse d'une ampoule réinitialisée puis rajoutée, une mise à jour depuis le compte Nordlux l'efface.
   - Une seule ampoule est connectée au proxy Bluetooth. Elle relaie les messages aux autres par la radio mesh, et ce relais perd des messages : c'est la raison des renvois.
-- **Ampoule injoignable** : après 3 lectures de suite sans réponse, soit environ 6 minutes, une **alerte « … ne répond plus »** apparaît dans Paramètres → Réparations. Elle disparaît à la première réponse.
+- **Ampoule injoignable** : après 3 lectures de suite sans réponse, soit environ 6 minutes, une **alerte « … ne répond plus »** apparaît dans Paramètres → Réparations. Elle disparaît à la première réponse, à une lecture ou à une commande.
   - L'entité reste **disponible**, avec son dernier état connu, et son attribut `responding` passe à `false`. Home Assistant n'envoie en effet aucune commande à une entité « Indisponible » : les commandes seraient perdues sans message.
   - Causes possibles : hors tension, hors de portée, ou réinitialisée ou ajoutée ailleurs.
   - Cela vaut aussi quand l'ampoule éteinte était le seul proxy mesh joignable.

@@ -57,11 +57,12 @@ class CloudLight:
     beacon: str = ""   # type complet, ex. nx00626222
     version: str = ""  # firmware connu du cloud, ex. 27.3
     room: str = ""     # nom de la pièce dans l'app
+    room_number: int | None = None  # n° de pièce (roomCode), que l'app met dans ses messages à 0xC000
 
-    def meta(self) -> dict[str, str]:
+    def meta(self) -> dict[str, Any]:
         """Informations conservées par l'intégration (origine : compte Nordlux)."""
         return {"source": "cloud", "mac": self.mac, "beacon": self.beacon, "version": self.version,
-                "room": self.room}
+                "room": self.room, "room_number": self.room_number}
 
 
 @dataclass
@@ -74,7 +75,7 @@ class CloudHouse:
     lights: list[CloudLight] = field(default_factory=list)
     proxies: list[str] = field(default_factory=list)  # bridges d'abord, puis ampoules proxy
 
-    def meta(self) -> dict[str, dict[str, str]]:
+    def meta(self) -> dict[str, dict[str, Any]]:
         """Informations par ampoule, indexées par adresse « 0xNNNN »."""
         return {f"0x{light.unicast:04X}": light.meta() for light in self.lights}
 
@@ -248,6 +249,9 @@ def log_groups(h: dict[str, Any]) -> None:
     _LOGGER.debug("Compte Nordlux, maison : %s", _public(h))
     for room in h.get("roomList") or []:
         _LOGGER.debug("Pièce : %s", _public(room))
+    for cluster in h.get("clusterList") or []:
+        _LOGGER.debug("Groupe : %s ; ampoules %s", _public(cluster),
+                      [d.get("relationId") for d in cluster.get("clusterDetailList") or []])
     mesh = _json(h.get("meshJson"))
     _LOGGER.debug("meshJson : champs %s ; groupes %s", sorted(mesh), mesh.get("groups"))
     for node in mesh.get("nodes") or []:
@@ -269,7 +273,7 @@ def parse_house(h: dict[str, Any]) -> CloudHouse | None:
     except (ValueError, AttributeError):
         nodes = []
     by_name = {(n.get("name") or "").lower(): n for n in nodes}
-    rooms = {r.get("roomId"): r.get("roomName") or "" for r in h.get("roomList") or []}
+    rooms = {r.get("roomId"): r for r in h.get("roomList") or []}
 
     house = CloudHouse(str(h.get("houseId")), h.get("houseName") or "Nordlux", netkey, appkey,
                        int(h.get("ivIndex") or 0))
@@ -300,10 +304,11 @@ def parse_house(h: dict[str, Any]) -> CloudHouse | None:
             continue
         if not 0x0001 <= unicast <= 0x7FFF:
             continue
+        room = rooms.get(dv.get("roomId")) or {}
         house.lights.append(CloudLight(dv.get("deviceName") or "", unicast, mac, is_proxy,
                                        beacon=str(dv.get("firmwareTypeBeacon") or ""),
                                        version=str(dv.get("deviceVer") or ""),
-                                       room=rooms.get(dv.get("roomId"), "")))
+                                       room=room.get("roomName") or "", room_number=room.get("roomCode")))
         if is_proxy and mac:
             light_proxies.append(mac)
     house.proxies = list(dict.fromkeys(bridges + light_proxies))

@@ -10,7 +10,7 @@ import voluptuous as vol
 from homeassistant.components import bluetooth, persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
@@ -154,6 +154,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: NordluxConfigEntry) -> b
         update_method=_async_update, update_interval=timedelta(seconds=STATE_POLL_S),
     )
 
+    @callback
+    def _on_replies(units: set[int]) -> None:
+        """Réponse à une commande : compte comme une lecture réussie (« responding », alerte, dernière réponse)."""
+        tracker.poll_ok(dict.fromkeys(units, 0))
+        hub.last_seen.update(dict.fromkeys(units, dt_util.utcnow()))
+        if hub.coordinator.data:
+            hub.coordinator.data.update(seen=dict(hub.last_seen), unresponsive=tracker.unresponsive())
+            hub.coordinator.async_update_listeners()
+
+    hub.on_replies = _on_replies
+
     async def _async_first_poll(_now) -> None:
         await hub.coordinator.async_refresh()
 
@@ -174,7 +185,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NordluxConfigEntry) -> b
     for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
         if _is_stale(entry, device):
             _LOGGER.info("Suppression de l'appareil %s, absent de la liste des ampoules", device.name)
-            registry.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
+            registry.async_remove_device(device.id)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True

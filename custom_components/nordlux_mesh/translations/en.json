@@ -161,6 +161,9 @@
       "last_response": {
         "name": "Last response"
       },
+      "room": {
+        "name": "Nordlux room"
+      },
       "origin": {
         "name": "Origin",
         "state": {
