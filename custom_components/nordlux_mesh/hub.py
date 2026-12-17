@@ -25,7 +25,7 @@ from .const import (
 )
 from .mesh import (
     NX_TEMP_ON, OP_CTL_GET, OP_CTL_SET, OP_CTL_STATUS, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink,
-    status_matches, transition_seconds,
+    status_matches, transition_seconds, unacknowledged,
 )
 from .nxadd import HOUSE_GROUP, NX_COMPANY, parse_nx_mfr
 
@@ -245,6 +245,8 @@ class NordluxMeshHub:
         self._flush_task: asyncio.Task | None = None
         self._command_id = 0
         self._latest: dict[int, int] = {}
+        self._acks: set[int] = set()  # ampoules ayant déjà répondu à un 825e
+        self._unack: set[int] = set()  # ampoules qui n'obéissent qu'au 825f (E27 Decorative fw 7, issue #1)
         self._strays: set[int] = set()  # adresses inconnues ayant répondu à un envoi au groupe (déjà signalées)
 
     async def async_setup(self) -> None:
@@ -339,7 +341,7 @@ class NordluxMeshHub:
 
         Les commandes émises à moins de BATCH_WINDOW_S d'intervalle sont écrites à la suite, puis leurs
         réponses attendues ensemble. Une ampoule qui ne répond pas reçoit ses messages encore
-        COMMAND_RETRIES fois, avec les mêmes TID."""
+        COMMAND_RETRIES fois, avec les mêmes TID, mais en 825f : son état est alors lu."""
         self._command_id += 1
         self._latest[dst] = self._command_id
         fut: asyncio.Future = self.hass.loop.create_future()
@@ -374,6 +376,7 @@ class NordluxMeshHub:
                 accept = {c.dst: (lambda st, last=c.payloads[-1]: status_matches(last, st)) for c in todo}
                 strays: set[int] = set()
                 want = {c.dst: 1 for c in todo}
+                quiet: set[int] = set()  # ampoules servies en 825f : aucune réponse à attendre
                 if attempt == 0 and group:
                     # Un seul message pour toutes les ampoules, avec son propre TID : elles changent ensemble.
                     # Elles ne répondent pas à un message de groupe : certaines publient leur nouvel état
@@ -381,22 +384,32 @@ class NordluxMeshHub:
                     # rien publié est lu une fois la transition finie ; celles qui ne l'ont pas appliqué
                     # reçoivent ensuite leur propre message.
                     items = [(HOUSE_GROUP, p[:8] + bytes([link.next_tid()]) + p[9:]) for p in group]
+                    items += [(c.dst, unacknowledged(p)) for c in todo if c.dst in self._unack for p in c.payloads]
                     _LOGGER.debug("Même commande pour toutes les ampoules : envoi au groupe 0x%04X", HOUSE_GROUP)
                     settle = GROUP_SETTLE_S + max(transition_seconds(p[9]) for p in group)
                     replies, h = await link.send_many(items, OP_CTL_STATUS, want, timeout=settle,
                                                       accept=accept, strays=strays)
                     silent = [c.dst for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
-                    if silent:
-                        _LOGGER.debug("Pas de statut publié par %s : lecture de leur état", _addrs(silent))
-                        more, h2 = await link.send_many([(u, OP_CTL_GET) for u in silent], OP_CTL_STATUS,
-                                                        {u: 1 for u in silent},
-                                                        accept={u: accept[u] for u in silent})
-                        h = h or h2
-                        for u, r in more.items():
-                            replies.setdefault(u, []).extend(r)
                 else:
-                    replies, h = await link.send_many(interleave(todo), OP_CTL_STATUS, want, accept=accept,
-                                                      strays=strays)
+                    # Certaines ampoules ignorent le 825e mais obéissent au 825f, sans y répondre (issue #1) :
+                    # les renvois l'utilisent, puis l'état est lu. Cela rattrape aussi une réponse perdue.
+                    quiet = {c.dst for c in todo if attempt or c.dst in self._unack}
+                    replies, h = await link.send_many(
+                        [(u, unacknowledged(p) if u in quiet else p) for u, p in interleave(todo)], OP_CTL_STATUS,
+                        {u: 1 for u in want if u not in quiet}, accept=accept)
+                    self._acks |= replies.keys()
+                    if silent := sorted(quiet):
+                        # shortcut: état lu 2 s au plus après l'envoi, une transition plus longue finit non
+                        # confirmée ; attendre sa fin si une ampoule en 825f en a besoin.
+                        await asyncio.sleep(GROUP_SETTLE_S + min(GROUP_MAX_TRANSITION_S, max(
+                            transition_seconds(p[9]) for c in todo if c.dst in quiet for p in c.payloads)))
+                if silent:
+                    _LOGGER.debug("Pas de statut reçu de %s : lecture de leur état", _addrs(silent))
+                    more, h2 = await link.send_many([(u, OP_CTL_GET) for u in silent], OP_CTL_STATUS,
+                                                    {u: 1 for u in silent}, accept={u: accept[u] for u in silent})
+                    h = h or h2
+                    for u, r in more.items():
+                        replies.setdefault(u, []).extend(r)
                 heard = heard or h
                 if attempt == 0 and group and (new := strays - self._strays):
                     self._strays |= new
@@ -406,6 +419,9 @@ class NordluxMeshHub:
                 for u, r in replies.items():
                     got[u] = next((st for st in reversed(r) if accept[u](st)), r[-1])
                 todo = [c for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
+                if new := quiet - {c.dst for c in todo} - self._acks - self._unack:
+                    self._unack |= new
+                    _LOGGER.debug("Ampoule(s) %s : 825f utilisé dès le premier envoi désormais", _addrs(new))
                 if not todo:
                     break
                 if attempt < COMMAND_RETRIES:
@@ -417,8 +433,8 @@ class NordluxMeshHub:
                              1 + COMMAND_RETRIES)
             return got
 
-        # + une lecture par ampoule après un envoi au groupe
-        needed = 4 + (1 + COMMAND_RETRIES) * sum(len(c.builders) for c in batch) + len(batch)
+        # + une lecture par ampoule et par essai
+        needed = 4 + (1 + COMMAND_RETRIES) * sum(len(c.builders) + 1 for c in batch)
         try:
             got = await self.run(_send, needed=needed)
         except Exception as err:  # noqa: BLE001

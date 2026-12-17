@@ -25,7 +25,7 @@ BATCH_WINDOW_S = 0.05
 GROUP_SETTLE_S = 0.6
 GROUP_MAX_TRANSITION_S = 2.0
 # Renvois d'une commande à une ampoule qui n'a pas répondu (même TID : une copie déjà reçue est ignorée).
-# Le relais par l'ampoule proxy perd des messages (issue #1).
+# Le relais par l'ampoule proxy perd des messages (issue #1). Les renvois partent en 825f, suivis d'une lecture.
 COMMAND_RETRIES = 2
 # Nouvelle demande d'état aux ampoules muettes lors d'une lecture.
 READ_RETRIES = 1

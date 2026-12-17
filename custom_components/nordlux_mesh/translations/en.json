@@ -83,10 +83,11 @@
       },
       "cloud": {
         "title": "Nordlux account",
-        "description": "Read-only access to the account, to fetch the current list of lights. This form only appears when no credentials are saved, or when the account refused the saved ones. The credentials entered are saved, and are also used to check for firmware updates.",
+        "description": "Read-only access to the account, to fetch the current list of lights. This form only appears when no credentials are saved, or when the account refused the saved ones. If saved, the credentials entered are also used to check for firmware updates. Otherwise they are used only once, for this update.",
         "data": {
           "email": "Email of the Nordlux account",
-          "password": "Password (leave empty to keep the saved one)"
+          "password": "Password (leave empty to keep the saved one)",
+          "save_credentials": "Save the credentials in Home Assistant (unencrypted)"
         }
       },
       "cloud_confirm": {

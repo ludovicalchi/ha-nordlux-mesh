@@ -33,6 +33,7 @@ from .nxadd import NX_COMPANY, NX_WRITE, model_info, next_free_address, nx_confi
 _LOGGER = logging.getLogger(__name__)
 CONF_MAC = "mac"
 CONF_FORGET = "forget"
+CONF_SAVE = "save_credentials"
 VERIFY_TIMEOUT_S = 45
 
 
@@ -468,12 +469,14 @@ class NordluxMeshOptionsFlow(OptionsFlow):
                 if self._house is None:
                     errors["base"] = "house_not_found"
                 else:
-                    if creds != {CONF_EMAIL: data.get(CONF_EMAIL), CONF_PASSWORD: saved}:
+                    if creds != {CONF_EMAIL: data.get(CONF_EMAIL), CONF_PASSWORD: saved} and user_input[CONF_SAVE]:
                         self._creds = creds
                     return await self.async_step_cloud_confirm()
         defaults = {CONF_EMAIL: (user_input or {}).get(CONF_EMAIL, data.get(CONF_EMAIL, ""))}
-        return self.async_show_form(step_id="cloud", data_schema=_cloud_schema(defaults, bool(saved)),
-                                    errors=errors)
+        schema = _cloud_schema(defaults, bool(saved)).extend({
+            vol.Required(CONF_SAVE, default=(user_input or {}).get(CONF_SAVE, True)): bool,
+        })
+        return self.async_show_form(step_id="cloud", data_schema=schema, errors=errors)
 
     async def async_step_cloud_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         house = self._house

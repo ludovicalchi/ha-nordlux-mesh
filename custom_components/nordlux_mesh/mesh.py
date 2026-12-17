@@ -26,6 +26,7 @@ PROXY_OUT = "00002ade-0000-1000-8000-00805f9b34fb"
 
 OP_CTL_GET = b"\x82\x5d"
 OP_CTL_SET = b"\x82\x5e"
+OP_CTL_SET_UNACK = b"\x82\x5f"
 OP_CTL_STATUS = b"\x82\x60"
 
 NX_TEMP_ON = 10000
@@ -229,6 +230,11 @@ def nx_ctl_access(lightness_pct: int, temperature: int, transition: int, tid: in
     """Light CTL Set au format de l'app Nordlux (lightness = %, temp = code, 800 + teinte % ou 901)."""
     return (OP_CTL_SET + lightness_pct.to_bytes(2, "little") + temperature.to_bytes(2, "little")
             + (0).to_bytes(2, "little") + bytes([tid & 0xFF, transition, delay_steps]))
+
+
+def unacknowledged(access: bytes) -> bytes:
+    """Le même Light CTL Set, sans demande de réponse (825f) : le seul que l'app envoie."""
+    return OP_CTL_SET_UNACK + access[2:]
 
 
 # ------------------------------------------------------------------ lien proxy

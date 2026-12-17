@@ -83,10 +83,11 @@
       },
       "cloud": {
         "title": "Compte Nordlux",
-        "description": "Accès en lecture seule au compte, pour lire la liste actuelle des ampoules. Ce formulaire n'apparaît que si aucun identifiant n'est enregistré, ou si le compte a refusé ceux enregistrés. Les identifiants saisis sont enregistrés, et servent aussi à la vérification du firmware.",
+        "description": "Accès en lecture seule au compte, pour lire la liste actuelle des ampoules. Ce formulaire n'apparaît que si aucun identifiant n'est enregistré, ou si le compte a refusé ceux enregistrés. S'ils sont enregistrés, les identifiants saisis servent aussi à la vérification du firmware. Sinon, ils ne servent qu'une fois, pour cette mise à jour.",
         "data": {
           "email": "E-mail du compte Nordlux",
-          "password": "Mot de passe (laisser vide pour garder celui enregistré)"
+          "password": "Mot de passe (laisser vide pour garder celui enregistré)",
+          "save_credentials": "Enregistrer les identifiants dans Home Assistant (non chiffrés)"
         }
       },
       "cloud_confirm": {
