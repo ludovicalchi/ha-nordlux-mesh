@@ -15,8 +15,12 @@ CONF_HOUSE = "house"
 # Adresse source propre à Home Assistant (le script PC utilise 0x7F01) : chaque émetteur
 # doit avoir sa propre adresse, car l'anti-rejeu des nœuds suit le SEQ par adresse source.
 DEFAULT_SRC = 0x7F10
-# Déconnexion du proxy après N s d'inactivité (les proxys ESPHome ont peu de connexions).
+# Déconnexion du proxy après N s d'inactivité (les proxys ESPHome ont peu de connexions), sauf si l'option
+# « garder la connexion ouverte » (enregistrée dans les données de l'entrée) est choisie.
 IDLE_DISCONNECT_S = 30
+# Proxy entendu depuis moins de 30 s : essayé en premier (un proxy débranché reste « visible » ~3 min).
+PROXY_FRESH_S = 30
+CONF_KEEP_OPEN = "keep_open"
 # Commandes émises à moins de BATCH_WINDOW_S d'intervalle (toutes les lampes d'un groupe Home Assistant)
 # envoyées ensemble, puis leurs réponses attendues ensemble.
 BATCH_WINDOW_S = 0.05

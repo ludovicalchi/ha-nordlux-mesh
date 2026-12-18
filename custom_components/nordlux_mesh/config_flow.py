@@ -23,7 +23,7 @@ from homeassistant.helpers.selector import (
 
 from .cloud import CloudAuthError, CloudError, CloudHouse, NordluxCloud
 from .const import (
-    CONF_APPKEY, CONF_DEVICES, CONF_HOUSE, CONF_IV_INDEX, CONF_META, CONF_NETKEY, CONF_PROXIES, CONF_SRC,
+    CONF_APPKEY, CONF_DEVICES, CONF_HOUSE, CONF_KEEP_OPEN, CONF_IV_INDEX, CONF_META, CONF_NETKEY, CONF_PROXIES, CONF_SRC,
     DEFAULT_SRC, DOMAIN,
 )
 from .hub import merge_meta, parse_devices
@@ -333,7 +333,7 @@ class NordluxMeshOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         # Suppression : bouton « Supprimer » de l'appareil (réinitialisation à distance, cf. __init__.py).
-        return self.async_show_menu(step_id="init", menu_options=["add_light", "cloud", "account"])
+        return self.async_show_menu(step_id="init", menu_options=["add_light", "cloud", "account", "link"])
 
     # --- Identifiants du compte Nordlux, communs à la mise à jour depuis le compte et à la vérification du firmware
     async def async_step_account(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -370,6 +370,17 @@ class NordluxMeshOptionsFlow(OptionsFlow):
             step_id="account", data_schema=schema, errors=errors,
             description_placeholders={"state": "✔" if data.get(CONF_PASSWORD) else "✘"},
         )
+
+    # --- Connexion au proxy : fermée après IDLE_DISCONNECT_S, ou gardée ouverte. Enregistrée dans les données de
+    # l'entrée, comme les identifiants : les options (liste des ampoules) sont réécrites en entier ailleurs.
+    async def async_step_link(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            self.hass.config_entries.async_update_entry(
+                self.config_entry, data={**self.config_entry.data, CONF_KEEP_OPEN: user_input[CONF_KEEP_OPEN]})
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(step_id="link", data_schema=vol.Schema({
+            vol.Required(CONF_KEEP_OPEN, default=self.config_entry.data.get(CONF_KEEP_OPEN, False)): bool,
+        }))
 
     # --- Ajout d'une ampoule réinitialisée, sans l'app
     async def async_step_add_light(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

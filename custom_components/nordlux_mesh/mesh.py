@@ -43,6 +43,8 @@ NX_RESET_ACCESS = bytes([0xE1, 0x11, 0x11, 0x0A, 0x00])
 # Écart entre deux écritures successives sur le proxy : sans réponse, les écritures n'ont aucun contrôle de
 # flux à travers un proxy ESPHome, et l'ampoule proxy relaie les messages un par un.
 WRITE_GAP_S = 0.05
+# Attente maximale de la confirmation du filtre du proxy à l'ouverture (ancienne attente fixe : 1,5 s).
+FILTER_TIMEOUT_S = 1.5
 # Les ampoules répondent l'une après l'autre, à environ 0,33 s d'intervalle (constaté par le fork
 # ljndk/nordlux-mesh le 05/12/2026) : l'attente des réponses grandit avec leur nombre.
 REPLY_SPACING_S = 0.4
@@ -266,12 +268,12 @@ class ProxyLink:
         try:
             await client.start_notify(PROXY_OUT, self._on_notify)
             self._client = client
-            await self._drain(1.0)  # balise réseau éventuelle -> IV index
-            # Filtre : liste d'autorisation contenant notre adresse (+ adresses demandées)
+            # Filtre : liste d'autorisation contenant notre adresse (+ adresses demandées). La balise réseau
+            # (IV index) reçue entre-temps est traitée, comme celles reçues plus tard.
             await self._write(self.net.proxy_cfg_pdu(b"\x00\x00"))
             addrs = [self.net.src] + self._extra_filter
             await self._write(self.net.proxy_cfg_pdu(b"\x01" + b"".join(a.to_bytes(2, "big") for a in addrs)))
-            await self._drain(0.5)
+            await self._wait_filter(len(addrs), FILTER_TIMEOUT_S)
         except Exception:
             # Échec dès l'ouverture : souvent un cache GATT périmé (l'ampoule peut réorganiser ses
             # handles, par ex. Mesh Proxy passé de 0x42 à 0xF1) -> on oublie le cache.
@@ -320,14 +322,19 @@ class ProxyLink:
         while not self._queue.empty():
             self._handle(self._queue.get_nowait())
 
-    async def _drain(self, timeout: float) -> None:
+    async def _wait_filter(self, size: int, timeout: float) -> None:
+        """Attend le Filter Status (0x03) du proxy annonçant `size` adresses : avant, nos réponses peuvent ne
+        pas nous parvenir. Sans lui (proxy qui ne l'envoie pas), on continue après `timeout`."""
         end = time.monotonic() + timeout
         while (left := end - time.monotonic()) > 0:
             try:
                 raw = await asyncio.wait_for(self._queue.get(), left)
             except asyncio.TimeoutError:
+                break
+            r = self._handle(raw)
+            if r and r[0] == "proxycfg" and r[3][:1] == b"\x03" and int.from_bytes(r[3][2:4], "big") == size:
                 return
-            self._handle(raw)
+        _LOGGER.debug("Filtre du proxy non confirmé après %.1f s", timeout)
 
     async def send(self, dst: int, access: bytes, expect: bytes | None = None, timeout: float = 3.0) -> bytes | None:
         """Envoie un message d'accès ; si `expect` (opcode de statut) est donné, attend la réponse."""

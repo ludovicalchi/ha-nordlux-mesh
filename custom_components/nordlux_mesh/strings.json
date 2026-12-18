@@ -78,7 +78,8 @@
         "menu_options": {
           "add_light": "Add a reset Nordlux light (without the app)",
           "cloud": "Update from my Nordlux account (new lights)",
-          "account": "Nordlux account credentials"
+          "account": "Nordlux account credentials",
+          "link": "Connection to the Bluetooth proxy"
         }
       },
       "cloud": {
@@ -114,6 +115,13 @@
           "email": "Email of the Nordlux account",
           "password": "Password (leave empty to keep the saved one)",
           "forget": "Forget the saved credentials"
+        }
+      },
+      "link": {
+        "title": "Connection to the Bluetooth proxy",
+        "description": "By default, the connection to the proxy is closed after 30 s without commands. The first command after that waits for a new connection, about 2 s.\n\nKept open, commands go out at once. The connection then permanently uses one of the proxy's connections (an ESPHome proxy has 3 by default), and the light it goes through may no longer accept a connection from the phone, which then uses another light.",
+        "data": {
+          "keep_open": "Keep the connection open"
         }
       }
     },

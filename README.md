@@ -136,7 +136,7 @@ Une ampoule ajoutée sans l'app **n'apparaît pas dans l'app Nordlux**. Le cloud
 | NetKey / AppKey | 32 caractères hexadécimaux | issues de `nordlux_mesh_keys.py` |
 | IV index | `0` | |
 | Adresse source | `0x7F10` | adresse unicast **libre**, propre à Home Assistant, différente de celle de l'app (0x2001…) et de tout autre outil |
-| Proxys | `AA:BB:CC:DD:EE:FF, 11:22:33:44:55:66` | adresses BLE des nœuds proxy, essayées dans l'ordre. Le bridge Nordlux, en premier, s'est montré le plus fiable. |
+| Proxys | `AA:BB:CC:DD:EE:FF, 11:22:33:44:55:66` | adresses BLE des nœuds proxy, essayées dans l'ordre. Le bridge Nordlux, en premier, s'est montré le plus fiable. Un proxy dont aucune annonce n'a été reçue depuis 30 s (débranché par exemple) passe en dernier, et chaque proxy n'a qu'un essai quand il y en a plusieurs. |
 | Ampoules | `Salon = 0x2005` | une ligne par ampoule : nom = adresse unicast |
 
 Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'y a plus d'écran pour modifier la liste à la main.
@@ -206,7 +206,8 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
   - Chaque message capté est écrit dans le journal au fil de l'écoute (niveau DEBUG, « Sniff {…} »), et la liste complète à la fin (niveau INFO). Un client qui coupe l'appel avant la fin l'interrompt, et la réponse est alors perdue : avec un client limité à 60 s d'attente (cas d'un client MCP le 14/12/2026), choisir au plus 40 s, ou relire les lignes DEBUG.
   - Les commandes et lectures de Home Assistant attendent la fin de l'écoute. La connexion est ensuite fermée, et la commande suivante rétablit le filtre normal du proxy.
 - **Anti-rejeu** : chaque message mesh porte un numéro de séquence qui ne doit jamais être réutilisé pour une même adresse source. L'intégration le réserve par blocs et l'enregistre dans le stockage de Home Assistant. Le prochain numéro reprend toujours au-delà du dernier bloc réservé, y compris après un redémarrage. N'utilisez pas la même adresse source dans un autre outil.
-- La connexion au proxy est ouverte à la demande et fermée après 30 s d'inactivité, pour ne pas occuper durablement les connexions limitées d'un proxy ESPHome.
+- La connexion au proxy est ouverte à la demande et fermée après 30 s d'inactivité, pour ne pas occuper durablement les connexions limitées d'un proxy ESPHome. La première commande suivante attend alors la connexion, environ 2 s, surtout pour relire la table Bluetooth de l'ampoule. Pour que les commandes partent tout de suite : Configurer → **Connexion au proxy Bluetooth** → « Garder la connexion ouverte ». La connexion occupe alors en permanence une des connexions du proxy (3 par défaut sur un proxy ESPHome), et l'ampoule par laquelle elle passe peut ne plus accepter celle du téléphone, qui passe alors par une autre ampoule. Si elle ne relaie plus rien, une commande ou une lecture sans aucune réponse la rouvre.
+- À l'ouverture, l'intégration attend que le proxy confirme son filtre d'adresses, au plus 1,5 s, au lieu d'attentes fixes (1,5 s jusqu'à la 0.13.0).
 - Le bridge Nordlux peut rester allumé : il n'annule pas les commandes locales.
 - Une ampoule retirée de la liste, ou dont l'adresse a changé, disparaît aussi des appareils au rechargement de l'intégration. Son appareil peut également être supprimé à la main.
 

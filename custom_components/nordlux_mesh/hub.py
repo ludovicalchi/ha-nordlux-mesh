@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -19,8 +20,8 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
 from .const import (
-    BATCH_WINDOW_S, COMMAND_RETRIES, CONF_APPKEY, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY,
-    CONF_PROXIES, CONF_SRC, DOMAIN, GROUP_MAX_TRANSITION_S, GROUP_SETTLE_S, IDLE_DISCONNECT_S, READ_RETRIES,
+    BATCH_WINDOW_S, COMMAND_RETRIES, CONF_APPKEY, CONF_KEEP_OPEN, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY,
+    CONF_PROXIES, CONF_SRC, DOMAIN, GROUP_MAX_TRANSITION_S, GROUP_SETTLE_S, IDLE_DISCONNECT_S, PROXY_FRESH_S, READ_RETRIES,
     SEQ_BLOCK, STORAGE_VERSION,
 )
 from .mesh import (
@@ -281,23 +282,38 @@ class NordluxMeshHub:
 
     async def _connect(self):
         errors = []
-        for mac in self.proxies:
+
+        def fail(mac: str, why) -> None:
+            _LOGGER.debug("Proxy %s injoignable : %s", mac, why)
+            errors.append(f"{mac} : {why}")
+
+        # Un proxy débranché reste « visible » ~3 min pour HA et coûtait 3 essais de ~20 s (constaté le
+        # 18/12/2026) : ceux entendus récemment passent devant, un seul essai chacun s'il y a un suivant.
+        now = time.monotonic()
+
+        def stale(mac: str) -> bool:
+            info = bluetooth.async_last_service_info(self.hass, mac, connectable=True)
+            return info is None or now - info.time > PROXY_FRESH_S
+
+        proxies = sorted(self.proxies, key=stale)
+        for mac in proxies:
             device = bluetooth.async_ble_device_from_address(self.hass, mac, connectable=True)
             if device is None:
-                errors.append(f"{mac} : non visible")
+                fail(mac, "non visible")
                 continue
             try:
                 # Jamais de table GATT mémorisée : les ampoules Nordlux décalent leurs handles à chaque
                 # connexion (+24 : 66, 90, 114… constaté le 28/11/2026), toute table en cache est périmée.
                 client = await establish_connection(BleakClientWithServiceCache, device, f"nordlux {mac}",
-                                                    max_attempts=3, use_services_cache=False)
+                                                    max_attempts=3 if len(proxies) == 1 else 1,
+                                                    use_services_cache=False)
             except Exception as err:  # noqa: BLE001
-                errors.append(f"{mac} : {err}")
+                fail(mac, err)
                 continue
             if client.services.get_service(PROXY_SERVICE) is None:
                 await client.clear_cache()
                 await client.disconnect()
-                errors.append(f"{mac} : pas de service Mesh Proxy")
+                fail(mac, "pas de service Mesh Proxy")
                 continue
             _LOGGER.debug("Connecté au proxy mesh %s", mac)
             return client
@@ -322,14 +338,19 @@ class NordluxMeshHub:
         async def _read(link: ProxyLink) -> tuple[dict[int, int | None], dict[int, int]]:
             got: dict[int, bytes] = {}
             todo = list(unicasts)
+            reused, heard = link.connected, False
             for attempt in range(1 + READ_RETRIES):
-                replies, _ = await link.send_many([(u, OP_CTL_GET) for u in todo], OP_CTL_STATUS,
+                replies, h = await link.send_many([(u, OP_CTL_GET) for u in todo], OP_CTL_STATUS,
                                                   {u: 1 for u in todo})
+                heard = heard or h
                 got.update({u: r[0] for u, r in replies.items()})
                 todo = [u for u in todo if u not in got]
                 if not todo:
                     break
                 _LOGGER.debug("Lecture : pas de réponse de %s (essai %d)", _addrs(todo), attempt + 1)
+            if not heard and reused:
+                # Lien gardé ouvert qui ne relaie plus : run() reconnecte et relit.
+                raise NoReplyError("aucune ampoule n'a répondu, lien proxy probablement périmé")
             ok = {u: s for u, s in got.items() if len(s) >= 4}
             return ({u: (int.from_bytes(ok[u][0:2], "little") if u in ok else None) for u in unicasts},
                     {u: int.from_bytes(s[2:4], "little") for u, s in ok.items()})
@@ -479,7 +500,8 @@ class NordluxMeshHub:
                         if attempt == 2:
                             raise HomeAssistantError(f"Échec de la commande Nordlux : {err}") from err
             finally:
-                self._idle_unsub = async_call_later(self.hass, IDLE_DISCONNECT_S, self._on_idle)
+                if not self.entry.data.get(CONF_KEEP_OPEN):
+                    self._idle_unsub = async_call_later(self.hass, IDLE_DISCONNECT_S, self._on_idle)
 
     @callback
     def _cancel_idle(self) -> None:
@@ -494,6 +516,7 @@ class NordluxMeshHub:
                 # Cache vidé à chaque déconnexion (Home Assistant et cache flash de l'ESP32) : la prochaine
                 # connexion redécouvre les services au lieu d'échouer sur « Invalid handle ».
                 await self.link.close(clear_cache=True)
+                _LOGGER.debug("Lien proxy fermé après %d s sans commande", IDLE_DISCONNECT_S)
 
     async def async_close(self) -> None:
         self._cancel_idle()

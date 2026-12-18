@@ -78,7 +78,8 @@
         "menu_options": {
           "add_light": "Ajouter une ampoule Nordlux réinitialisée (sans l'app)",
           "cloud": "Mettre à jour depuis mon compte Nordlux (nouvelles ampoules)",
-          "account": "Identifiants du compte Nordlux"
+          "account": "Identifiants du compte Nordlux",
+          "link": "Connexion au proxy Bluetooth"
         }
       },
       "cloud": {
@@ -114,6 +115,13 @@
           "email": "E-mail du compte Nordlux",
           "password": "Mot de passe (laisser vide pour garder celui enregistré)",
           "forget": "Oublier les identifiants enregistrés"
+        }
+      },
+      "link": {
+        "title": "Connexion au proxy Bluetooth",
+        "description": "Par défaut, la connexion au proxy est fermée après 30 s sans commande. La première commande suivante attend une nouvelle connexion, environ 2 s.\n\nGardée ouverte, les commandes partent tout de suite. La connexion occupe alors en permanence une des connexions du proxy (3 par défaut sur un proxy ESPHome), et l'ampoule par laquelle elle passe peut ne plus accepter celle du téléphone, qui passe alors par une autre ampoule.",
+        "data": {
+          "keep_open": "Garder la connexion ouverte"
         }
       }
     },
