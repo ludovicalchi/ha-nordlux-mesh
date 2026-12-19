@@ -248,7 +248,6 @@ class NordluxMeshHub:
         self._latest: dict[int, int] = {}
         self._acks: set[int] = set()  # ampoules ayant déjà répondu à un 825e
         self._unack: set[int] = set()  # ampoules qui n'obéissent qu'au 825f (E27 Decorative fw 7, issue #1)
-        self._strays: set[int] = set()  # adresses inconnues ayant répondu à un envoi au groupe (déjà signalées)
 
     async def async_setup(self) -> None:
         data = await self._store.async_load() or {}
@@ -395,21 +394,18 @@ class NordluxMeshHub:
                 # Une ampoule est servie quand un de ses statuts montre son dernier message appliqué : un
                 # statut seul ne suffit pas (celui d'« allumer » quand la luminosité qui suivait s'est perdue).
                 accept = {c.dst: (lambda st, last=c.payloads[-1]: status_matches(last, st)) for c in todo}
-                strays: set[int] = set()
                 want = {c.dst: 1 for c in todo}
                 quiet: set[int] = set()  # ampoules servies en 825f : aucune réponse à attendre
                 if attempt == 0 and group:
                     # Un seul message pour toutes les ampoules, avec son propre TID : elles changent ensemble.
-                    # Elles ne répondent pas à un message de groupe : certaines publient leur nouvel état
-                    # vers 0xC000, d'autres rien (cela ne dépend pas du modèle). L'état de celles qui n'ont
-                    # rien publié est lu une fois la transition finie ; celles qui ne l'ont pas appliqué
-                    # reçoivent ensuite leur propre message.
-                    items = [(HOUSE_GROUP, p[:8] + bytes([link.next_tid()]) + p[9:]) for p in group]
-                    items += [(c.dst, unacknowledged(p)) for c in todo if c.dst in self._unack for p in c.payloads]
+                    # En 825f comme l'app : les ampoules qui ignorent le 825e (issue #1) obéissent aussi (non testé
+                    # sur une telle ampoule réelle). Aucune ne répond ni ne publie son nouvel état : il est lu dès
+                    # la transition finie ; celles qui ne l'ont pas appliqué reçoivent ensuite leur propre message.
+                    items = [(HOUSE_GROUP, unacknowledged(p[:8] + bytes([link.next_tid()]) + p[9:])) for p in group]
                     _LOGGER.debug("Même commande pour toutes les ampoules : envoi au groupe 0x%04X", HOUSE_GROUP)
-                    settle = GROUP_SETTLE_S + max(transition_seconds(p[9]) for p in group)
+                    settle = max(transition_seconds(p[9]) for p in group)
                     replies, h = await link.send_many(items, OP_CTL_STATUS, want, timeout=settle,
-                                                      accept=accept, strays=strays)
+                                                      accept=accept)
                     silent = [c.dst for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
                 else:
                     # Certaines ampoules ignorent le 825e mais obéissent au 825f, sans y répondre (issue #1) :
@@ -432,15 +428,11 @@ class NordluxMeshHub:
                     for u, r in more.items():
                         replies.setdefault(u, []).extend(r)
                 heard = heard or h
-                if attempt == 0 and group and (new := strays - self._strays):
-                    self._strays |= new
-                    _LOGGER.warning("Ampoule(s) %s absente(s) de l'intégration : elle(s) a(ont) aussi reçu la "
-                                    "commande envoyée au groupe 0x%04X. Ajoutez-la(les) ou retirez-la(les) du "
-                                    "réseau Nordlux.", _addrs(new), HOUSE_GROUP)
                 for u, r in replies.items():
                     got[u] = next((st for st in reversed(r) if accept[u](st)), r[-1])
                 todo = [c for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
-                if new := quiet - {c.dst for c in todo} - self._acks - self._unack:
+                # Après un envoi au groupe (déjà en 825f), une confirmation tardive vient d'une réponse perdue.
+                if not group and (new := quiet - {c.dst for c in todo} - self._acks - self._unack):
                     self._unack |= new
                     _LOGGER.debug("Ampoule(s) %s : 825f utilisé dès le premier envoi désormais", _addrs(new))
                 if not todo:

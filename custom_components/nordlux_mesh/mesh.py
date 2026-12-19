@@ -358,13 +358,11 @@ class ProxyLink:
     async def send_many(self, items: list[tuple[int, bytes]], expect: bytes, want: dict[int, int],
                         timeout: float | None = None,
                         accept: dict[int, Callable[[bytes], bool]] | None = None,
-                        strays: set[int] | None = None,
                         ) -> tuple[dict[int, list[bytes]], bool]:
         """Écrit plusieurs messages d'accès à la suite, puis attend les réponses ensemble.
 
         `want` : nombre de statuts `expect` attendus de chaque adresse ; avec `accept`, une adresse est servie
-        dès qu'un de ses statuts satisfait `accept[adresse]` ; `strays` reçoit les adresses absentes de `want` qui
-        ont envoyé un statut `expect` (message de groupe). Tout écrire d'abord fait réagir les
+        dès qu'un de ses statuts satisfait `accept[adresse]`. Tout écrire d'abord fait réagir les
         ampoules presque en même temps et évite d'attendre chaque réponse l'une après l'autre (idée reprise du
         fork ljndk/nordlux-mesh). Renvoie (statuts reçus par adresse, dans l'ordre d'arrivée ; vrai si un
         message quelconque d'une ampoule a été reçu, preuve que le lien relaie)."""
@@ -401,8 +399,6 @@ class ProxyLink:
                 if r[3][: len(expect)] == expect:
                     if r[1] in want:
                         got.setdefault(r[1], []).append(r[3][len(expect):])
-                    elif strays is not None:
-                        strays.add(r[1])
         return got, heard
 
     async def sniff(self, duration: float) -> list[dict]:

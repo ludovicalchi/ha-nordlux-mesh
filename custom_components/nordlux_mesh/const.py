@@ -24,8 +24,8 @@ CONF_KEEP_OPEN = "keep_open"
 # Commandes émises à moins de BATCH_WINDOW_S d'intervalle (toutes les lampes d'un groupe Home Assistant)
 # envoyées ensemble, puis leurs réponses attendues ensemble.
 BATCH_WINDOW_S = 0.05
-# Envoi au groupe de la maison : attente des statuts publiés vers 0xC000 après la fin de la transition (certaines
-# ampoules ne publient rien : leur état est alors lu), et transition au-delà de laquelle on reste en unicast.
+# Attente avant de lire l'état d'une ampoule servie en 825f (après la fin de la transition), et transition au-delà
+# de laquelle on n'envoie pas au groupe de la maison.
 GROUP_SETTLE_S = 0.6
 GROUP_MAX_TRANSITION_S = 2.0
 # Renvois d'une commande à une ampoule qui n'a pas répondu (même TID : une copie déjà reçue est ignorée).
