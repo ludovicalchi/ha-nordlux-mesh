@@ -28,7 +28,7 @@ from .mesh import (
     NX_TEMP_ON, OP_CTL_GET, OP_CTL_SET, OP_CTL_STATUS, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink,
     status_matches, transition_seconds, unacknowledged,
 )
-from .nxadd import HOUSE_GROUP, NX_COMPANY, parse_nx_mfr
+from .nxadd import HOUSE_GROUP, HOUSE_ROOM, NX_COMPANY, parse_nx_mfr
 
 _LOGGER = logging.getLogger(__name__)
 # Préfixe des adresses Bluetooth des ampoules Nordlux vues jusqu'ici (Candle DIM, E27 SMD).
@@ -197,20 +197,33 @@ def _is_on(access: bytes) -> bool:
             and int.from_bytes(access[4:6], "little") == NX_TEMP_ON)
 
 
-def group_payloads(commands: list[_Command], members: set[int]) -> list[bytes] | None:
-    """Messages à envoyer une seule fois au groupe de la maison (HOUSE_GROUP), comme l'app pour une pièce ;
-    None si l'envoi doit rester ampoule par ampoule.
+def group_payloads(commands: list[_Command], members: set[int],
+                    rooms: dict[int, int | None]) -> tuple[list[bytes], int] | None:
+    """Messages à envoyer une seule fois au groupe HOUSE_GROUP, comme l'app pour la maison ou une pièce, et le
+    n° de pièce à mettre dans leur octet delay (HOUSE_ROOM : toute la maison) ; None si l'envoi doit rester
+    ampoule par ampoule.
 
-    Il faut que les commandes visent toutes les ampoules connues (`members`), au moins deux : une ampoule
-    écartée réagirait aussi au message de groupe. Et qu'elles soient identiques au TID près, à un « allumer »
+    Il faut que les commandes visent au moins deux ampoules, et toutes les ampoules connues (`members`), ou
+    toutes celles d'une même pièce du compte (`rooms` : n° de pièce par adresse) : une ampoule écartée
+    réagirait aussi au message de groupe. Et qu'elles soient identiques au TID près, à un « allumer »
     initial près : une ampoule déjà allumée reçoit alors aussi « allumer », sans effet visible (la
     luminosité reprend sa valeur, puis la luminosité demandée suit). Et que la transition soit courte : la
     confirmation attend sa fin."""
     if len(commands) < 2:
         return None
+    room: int | None = HOUSE_ROOM
     if (targets := {c.dst for c in commands}) != members:
-        _LOGGER.debug("Pas d'envoi au groupe : ampoule(s) connue(s) non visée(s) %s", _addrs(members - targets))
-        return None
+        found = {rooms.get(u) for u in targets}
+        room = found.pop() if len(found) == 1 else None
+        if room in (None, HOUSE_ROOM):  # la pièce 1 de l'app (par défaut) vaut toute la maison
+            _LOGGER.debug("Pas d'envoi au groupe : ampoule(s) connue(s) non visée(s) %s, et pas une pièce entière",
+                          _addrs(members - targets))
+            return None
+        # Une ampoule sans n° de pièce connu (ajoutée sans le compte) peut être dans cette pièce.
+        if left := {u for u in members - targets if rooms.get(u) in (None, room)}:
+            _LOGGER.debug("Pas d'envoi au groupe : ampoule(s) de la pièce %d ou de pièce inconnue non visée(s) %s",
+                          room, _addrs(left))
+            return None
     longest = max((c.payloads or [] for c in commands), key=len)
     ref = [_without_tid(p) for p in longest]
     for c in commands:
@@ -222,7 +235,7 @@ def group_payloads(commands: list[_Command], members: set[int]) -> list[bytes] |
     if any(len(p) < 10 or transition_seconds(p[9]) > GROUP_MAX_TRANSITION_S for p in longest):
         _LOGGER.debug("Pas d'envoi au groupe : transition de plus de %s s", GROUP_MAX_TRANSITION_S)
         return None
-    return longest
+    return longest, room
 
 
 class NordluxMeshHub:
@@ -405,7 +418,7 @@ class NordluxMeshHub:
             got: dict[int, bytes] = {}
             heard = False
             todo = commands
-            group = group_payloads(commands, self.all_lights())
+            group = group_payloads(commands, self.all_lights(), self.rooms())
             for attempt in range(1 + COMMAND_RETRIES):
                 # Une ampoule est servie quand un de ses statuts montre son dernier message appliqué : un
                 # statut seul ne suffit pas (celui d'« allumer » quand la luminosité qui suivait s'est perdue).
@@ -414,12 +427,16 @@ class NordluxMeshHub:
                 quiet: set[int] = set()  # ampoules servies en 825f : aucune réponse à attendre
                 if attempt == 0 and group:
                     # Un seul message pour toutes les ampoules, avec son propre TID : elles changent ensemble.
-                    # En 825f comme l'app : les ampoules qui ignorent le 825e (issue #1) obéissent aussi (non testé
-                    # sur une telle ampoule réelle). Aucune ne répond ni ne publie son nouvel état : il est lu dès
-                    # la transition finie ; celles qui ne l'ont pas appliqué reçoivent ensuite leur propre message.
-                    items = [(HOUSE_GROUP, unacknowledged(p[:8] + bytes([link.next_tid()]) + p[9:])) for p in group]
-                    _LOGGER.debug("Même commande pour toutes les ampoules : envoi au groupe 0x%04X", HOUSE_GROUP)
-                    settle = max(transition_seconds(p[9]) for p in group)
+                    # En 825f comme l'app : les ampoules qui ignorent le 825e (issue #1) obéissent aussi. Comme
+                    # l'app, le n° de pièce va dans l'octet delay ; seules les ampoules de cette pièce obéissent.
+                    # Aucune ne répond ni ne publie son nouvel état : il est lu dès la transition finie ; celles
+                    # qui ne l'ont pas appliqué reçoivent ensuite leur propre message.
+                    payloads, room = group
+                    items = [(HOUSE_GROUP, unacknowledged(p[:8] + bytes([link.next_tid(), p[9], room])))
+                             for p in payloads]
+                    _LOGGER.debug("Même commande pour %s : envoi au groupe 0x%04X", "toutes les ampoules"
+                                  if room == HOUSE_ROOM else f"la pièce {room}", HOUSE_GROUP)
+                    settle = max(transition_seconds(p[9]) for p in payloads)
                     replies, h = await link.send_many(items, OP_CTL_STATUS, want, timeout=settle,
                                                       accept=accept)
                     silent = [c.dst for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
@@ -486,6 +503,16 @@ class NordluxMeshHub:
             except (TypeError, ValueError):
                 continue
         return units
+
+    def rooms(self) -> dict[int, int | None]:
+        """N° de pièce de chaque ampoule venant du compte (roomCode), lu à l'ajout ou à la mise à jour."""
+        out: dict[int, int | None] = {}
+        for key, meta in (entry_value(self.entry, CONF_META, {}) or {}).items():
+            try:
+                out[int(key, 16)] = meta.get("room_number")
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return out
 
     async def run(self, action: Callable[[ProxyLink], Awaitable[Any]], needed: int = 8) -> Any:
         """Exécute une commande sur le lien proxy (une seule à la fois, une nouvelle tentative).

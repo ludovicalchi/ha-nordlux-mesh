@@ -13,6 +13,7 @@ NX_SERVICE = "4d124bf0-fee0-44bd-947f-e668f1228a9d"
 NX_WRITE = "da3c026f-4f76-48e5-ab29-be11daa3604c"
 NX_NOTIFY = "3db871af-558c-40ea-bb4f-f9991217a72f"
 HOUSE_GROUP = 0xC000
+HOUSE_ROOM = 1  # n° de pièce (octet delay) des messages de l'app pour toute la maison
 ADD_RANGE = range(0x7E00, 0x7F00)  # adresses attribuées hors de l'app
 
 
