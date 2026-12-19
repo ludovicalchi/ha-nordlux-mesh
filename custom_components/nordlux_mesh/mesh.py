@@ -48,6 +48,8 @@ FILTER_TIMEOUT_S = 1.5
 # Les ampoules répondent l'une après l'autre, à environ 0,33 s d'intervalle (mesuré par le fork
 # ljndk/nordlux-mesh) : l'attente des réponses grandit avec leur nombre.
 REPLY_SPACING_S = 0.4
+# Intervalle auquel une attente interruptible (`stop`) vérifie s'il faut cesser.
+STOP_POLL_S = 0.05
 
 
 class NoReplyError(Exception):
@@ -358,11 +360,12 @@ class ProxyLink:
     async def send_many(self, items: list[tuple[int, bytes]], expect: bytes, want: dict[int, int],
                         timeout: float | None = None,
                         accept: dict[int, Callable[[bytes], bool]] | None = None,
+                        stop: Callable[[], bool] | None = None,
                         ) -> tuple[dict[int, list[bytes]], bool]:
         """Écrit plusieurs messages d'accès à la suite, puis attend les réponses ensemble.
 
         `want` : nombre de statuts `expect` attendus de chaque adresse ; avec `accept`, une adresse est servie
-        dès qu'un de ses statuts satisfait `accept[adresse]`. Tout écrire d'abord fait réagir les
+        dès qu'un de ses statuts satisfait `accept[adresse]`. L'attente cesse dès que `stop()` est vrai. Tout écrire d'abord fait réagir les
         ampoules presque en même temps et évite d'attendre chaque réponse l'une après l'autre (idée reprise du
         fork ljndk/nordlux-mesh). Renvoie (statuts reçus par adresse, dans l'ordre d'arrivée ; vrai si un
         message quelconque d'une ampoule a été reçu, preuve que le lien relaie)."""
@@ -388,10 +391,12 @@ class ProxyLink:
 
         end = time.monotonic() + timeout
         while not complete() and (left := end - time.monotonic()) > 0:
-            try:
-                raw = await asyncio.wait_for(self._queue.get(), left)
-            except asyncio.TimeoutError:
+            if stop is not None and stop():
                 break
+            try:
+                raw = await asyncio.wait_for(self._queue.get(), min(left, STOP_POLL_S) if stop else left)
+            except asyncio.TimeoutError:
+                continue
             r = self._handle(raw)
             if r and r[0] == "access":
                 heard = True

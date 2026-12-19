@@ -154,9 +154,9 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
 
   - Écoute de l'app le 14/12/2026 (action `sniff`) : **lightness 101 et température 901 veulent dire « ne pas changer »**. Le curseur de luminosité de l'app envoie 1 à 100 avec la température 901, et son curseur de teinte 101 avec une température de 801 à 900.
   - L'app envoie ses messages sans demander de réponse (Light CTL Set Unacknowledged, `825f`), et chaque réglage de luminosité ou de teinte deux fois. Pour une pièce, elle envoie allumer ou éteindre une seule fois, à l'adresse de groupe `0xC000`. Les curseurs, eux, visent chaque ampoule.
-  - Le code de l'app (v2.6.2) le confirme : toutes ses commandes d'éclairage passent « réponse demandée » à `false`, quels que soient le modèle et le firmware, et n'utilisent donc jamais le `825e` (Light CTL Set, avec réponse). Aucune raison n'y est donnée. L'intégration, elle, envoie d'abord le `825e`, car sa réponse confirme la commande plus vite (environ 0,2 s, contre environ 0,8 s pour un `825f` suivi d'une lecture, mesuré le 17/12/2026), et garde le `825f` pour les renvois.
+  - Le code de l'app (v2.6.2) le confirme : toutes ses commandes d'éclairage passent « réponse demandée » à `false`, quels que soient le modèle et le firmware, et n'utilisent donc jamais le `825e` (Light CTL Set, avec réponse). Aucune raison n'y est donnée. L'intégration, elle, envoie d'abord le `825e`, car sa réponse confirme la commande plus vite (environ 0,2 s, contre environ 0,8 s pour un `825f` suivi d'une lecture), et garde le `825f` pour les renvois.
 
-- **L'état réel est relu** toutes les 2 minutes, et 20 s après le démarrage, sur une seule connexion au proxy pour toutes les ampoules.
+- **L'état réel est relu** toutes les 2 minutes, et 20 s après le démarrage, sur une seule connexion au proxy pour toutes les ampoules. Une commande qui arrive pendant cette lecture l'interrompt et part aussitôt ; les ampoules qui n'avaient pas encore répondu seront relues la fois suivante.
   - La lecture utilise la *present lightness* de **Light CTL Status** : la luminosité en %, 0 quand l'ampoule est éteinte.
   - Vérifié sur une Candle DIM : 0 éteinte, la valeur envoyée une fois allumée, et la même valeur après une coupure de courant à l'interrupteur.
   - Les statuts standard Generic OnOff et Light Lightness, eux, ne reflètent pas la lumière.

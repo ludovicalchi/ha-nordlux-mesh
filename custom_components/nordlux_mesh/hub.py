@@ -245,6 +245,7 @@ class NordluxMeshHub:
         self._pending: list[_Command] = []
         self._flush_task: asyncio.Task | None = None
         self._command_id = 0
+        self._commands_waiting = 0  # commandes émises et pas encore terminées : la lecture leur cède la place
         self._latest: dict[int, int] = {}
         self._acks: set[int] = set()  # ampoules ayant déjà répondu à un 825e
         self._unack: set[int] = set()  # ampoules qui n'obéissent qu'au 825f (E27 Decorative fw 7, issue #1)
@@ -333,25 +334,35 @@ class NordluxMeshHub:
         ampoules qui ont répondu (800 + teinte en %, de 801 à 900 ; 900 pour une ampoule à teinte fixe).
 
         Toutes les ampoules sont interrogées d'un coup et les réponses attendues ensemble ; les muettes sont
-        interrogées encore READ_RETRIES fois."""
+        interrogées encore READ_RETRIES fois. Une commande en attente interrompt la lecture : les ampoules qui
+        n'ont pas encore répondu sont alors absentes du résultat, au lieu de valoir None."""
         async def _read(link: ProxyLink) -> tuple[dict[int, int | None], dict[int, int]]:
             got: dict[int, bytes] = {}
             todo = list(unicasts)
             reused, heard = link.connected, False
+
+            def yielded() -> bool:
+                return self._commands_waiting > 0
+
             for attempt in range(1 + READ_RETRIES):
                 replies, h = await link.send_many([(u, OP_CTL_GET) for u in todo], OP_CTL_STATUS,
-                                                  {u: 1 for u in todo})
+                                                  {u: 1 for u in todo}, stop=yielded)
                 heard = heard or h
                 got.update({u: r[0] for u, r in replies.items()})
                 todo = [u for u in todo if u not in got]
-                if not todo:
+                if not todo or yielded():
                     break
                 _LOGGER.debug("Lecture : pas de réponse de %s (essai %d)", _addrs(todo), attempt + 1)
-            if not heard and reused:
+            if todo and yielded():
+                _LOGGER.debug("Lecture interrompue par une commande, sans réponse de %s", _addrs(todo))
+                unicasts_read = list(got)
+            elif not heard and reused:
                 # Lien gardé ouvert qui ne relaie plus : run() reconnecte et relit.
                 raise NoReplyError("aucune ampoule n'a répondu, lien proxy probablement périmé")
+            else:
+                unicasts_read = unicasts
             ok = {u: s for u, s in got.items() if len(s) >= 4}
-            return ({u: (int.from_bytes(ok[u][0:2], "little") if u in ok else None) for u in unicasts},
+            return ({u: (int.from_bytes(ok[u][0:2], "little") if u in ok else None) for u in unicasts_read},
                     {u: int.from_bytes(s[2:4], "little") for u, s in ok.items()})
         return await self.run(_read, needed=4 + (1 + READ_RETRIES) * len(unicasts))
 
@@ -368,7 +379,11 @@ class NordluxMeshHub:
         self._pending.append(_Command(self._command_id, dst, list(builders), fut))
         if self._flush_task is None:
             self._flush_task = self.hass.async_create_background_task(self._flush(), f"{DOMAIN} commandes")
-        return await fut
+        self._commands_waiting += 1
+        try:
+            return await fut
+        finally:
+            self._commands_waiting -= 1
 
     async def _flush(self) -> None:
         await asyncio.sleep(BATCH_WINDOW_S)
