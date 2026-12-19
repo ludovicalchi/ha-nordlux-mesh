@@ -1,6 +1,6 @@
 """Mise à jour du firmware des ampoules PHY62xx (Nordlux) par OTA Bluetooth, sans dépendance à Home Assistant.
 
-Repris de tools/phy_ota.py (ampoule récupérée le 21/11/2026, reflashée le 28/11/2026) et du SDK de l'app
+Repris de tools/phy_ota.py (validé sur une ampoule récupérée puis reflashée) et du SDK de l'app
 (com/phy/ota/sdk) :
   - passage au bootloader : écriture SANS réponse de « 01 02 » sur ff02 (service 5833ff01, présent en
     fonctionnement normal sans ff04) ; le bootloader s'annonce à la MAC + 1 (octet de poids faible) ;
@@ -9,7 +9,7 @@ Repris de tools/phy_ota.py (ampoule récupérée le 21/11/2026, reflashée le 28
     fin de partition 00 85 ; fin d'OTA 00 83 ; 68 87 = bloc à renvoyer ;
   - ff02 : 04 01 (ou 04) = redémarrage -> 00 8a.
 Les paquets de 237 ou 197 octets bloquent le bootloader : toujours 20 octets.
-Après mise à jour, l'ampoule garde ses clés et son adresse mesh (vérifié le 28/11/2026).
+Après mise à jour, l'ampoule garde ses clés et son adresse mesh.
 """
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ async def run_ota(client, parts: list[Partition], progress: Callable[[float], No
     `max_delay` : rythme adaptatif. Après chaque bloc rejeté, l'écart entre paquets double, jusqu'à cette
     limite. Via un proxy ESPHome, les écritures sans réponse n'ont aucun contrôle de flux : trop rapides, la
     file Bluetooth de l'ESP32 déborde (« status=143 » congestion, « write_char failed ») et des paquets sont
-    perdus, d'où un bloc incomplet (68 87). Constaté le 28/11/2026 : 10 à 20 pertes par seconde à ~30 ms."""
+    perdus, d'où un bloc incomplet (68 87) : 10 à 20 pertes par seconde à ~30 ms."""
     svc = client.services.get_service(OTA_SERVICE)
     if svc is None or any(svc.get_characteristic(u) is None for u in (OTA_CMD, OTA_NOTIFY, OTA_DATA)):
         raise OTAError("service OTA du bootloader introuvable")
@@ -120,7 +120,7 @@ async def run_ota(client, parts: list[Partition], progress: Callable[[float], No
     chunk = min(CHUNK, mtu - 3)
     quick = mtu > 23
     # Bloc acquitté (00 87) tous les 16*(MTU-3) octets, quelle que soit la taille des paquets : validé depuis
-    # le PC (21 et 28/11/2026). Ne pas « sonder » avec un bloc plus court : le bootloader signale un bloc
+    # le PC. Ne pas « sonder » avec un bloc plus court : le bootloader signale un bloc
     # incomplet (68 87) après ~1 s de silence, puis rejette tous les blocs suivants (constaté via l'ESP32).
     block = PKTS_PER_BLOCK * (mtu - 3)
     queue: asyncio.Queue[bytes] = asyncio.Queue()

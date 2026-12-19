@@ -1,11 +1,11 @@
 """Cœur Bluetooth Mesh pour les ampoules Nordlux Smart (PHY6222), sans dépendance à Home Assistant.
 
-Repris de tools/mesh_onoff.py (validé sur une Candle DIM le 21/11/2026) :
+Repris de tools/mesh_onoff.py (validé sur une Candle DIM) :
   - dérivation de clés k1..k4, chiffrement AES-CCM réseau / application, obfuscation ;
   - Proxy PDU (0x2ADD écriture, 0x2ADE notification), filtre en liste d'autorisation ;
   - commandes Nordlux : Light CTL Set détourné (ON = temp 10000, OFF = 15000,
     luminosité = lightness 1–100 %, teinte = température 801–900 ; lightness 101 et température 901
-    veulent dire « ne pas changer », constaté à l'écoute de l'app le 14/12/2026).
+    veulent dire « ne pas changer », relevé à l'écoute de l'app).
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ OP_CTL_STATUS = b"\x82\x60"
 
 NX_TEMP_ON = 10000
 NX_TEMP_OFF = 15000
-# Valeurs « ne pas changer » de l'app Nordlux (écoute du 14/12/2026) : son curseur de luminosité envoie
+# Valeurs « ne pas changer » de l'app Nordlux (relevées à l'écoute) : son curseur de luminosité envoie
 # lightness 1–100 avec la température 901, son curseur de teinte lightness 101 avec la température 801–900.
 # Une température de 900 pour une simple luminosité mettait la teinte à 100 % (vérifié sur E27 SMD fw 10 :
 # 801 avant, 900 après).
@@ -45,8 +45,8 @@ NX_RESET_ACCESS = bytes([0xE1, 0x11, 0x11, 0x0A, 0x00])
 WRITE_GAP_S = 0.05
 # Attente maximale de la confirmation du filtre du proxy à l'ouverture (ancienne attente fixe : 1,5 s).
 FILTER_TIMEOUT_S = 1.5
-# Les ampoules répondent l'une après l'autre, à environ 0,33 s d'intervalle (constaté par le fork
-# ljndk/nordlux-mesh le 05/12/2026) : l'attente des réponses grandit avec leur nombre.
+# Les ampoules répondent l'une après l'autre, à environ 0,33 s d'intervalle (mesuré par le fork
+# ljndk/nordlux-mesh) : l'attente des réponses grandit avec leur nombre.
 REPLY_SPACING_S = 0.4
 
 
@@ -205,10 +205,10 @@ def status_matches(access: bytes, status: bytes) -> bool:
     """Le Light CTL Status `status` confirme-t-il la commande `access` ?
 
     La réponse des ampoules à un Light CTL Set « Nordlux » est l'écho des valeurs envoyées (lightness et
-    température), pas l'état réel : allumer (0, 10000) répond 0000 1027 (constaté le 14/12/2026 sur Candle
-    DIM fw 27.3 et E27 SMD fw 10). Cet écho confirme la commande. En secours, la luminosité présente
+    température), pas l'état réel : allumer (0, 10000) répond 0000 1027 (Candle DIM fw 27.3 et
+    E27 SMD fw 10). Cet écho confirme la commande. En secours, la luminosité présente
     (2 premiers octets) : allumer > 0, éteindre 0, luminosité à 2 % près. Les octets « cible » d'un statut
-    long ne sont pas fiables (vu le 14/12/2026 sur E27 SMD fw 10 : 9b94 960c, 695f 6407, ou 0000 0000 pour
+    long ne sont pas fiables (E27 SMD fw 10 : 9b94 960c, 695f 6407, ou 0000 0000 pour
     une ampoule allumée à 50 %)."""
     if access[:2] != OP_CTL_SET or len(access) < 6 or len(status) < 2:
         return True
@@ -472,7 +472,7 @@ class ProxyLink:
 
     async def nx_reset(self, dst: int, repeat: int = 2) -> None:
         """Réinitialisation à distance (suppression dans l'app, firmware ≥ 18) : message vendeur sans réponse.
-        Testé le 26/11/2026 : l'ampoule clignote et revient en « clés non configurées »."""
+        Testé : l'ampoule clignote et revient en « clés non configurées »."""
         for _ in range(repeat):
             await self.send(dst, NX_RESET_ACCESS)
             await asyncio.sleep(0.3)
@@ -484,7 +484,7 @@ class ProxyLink:
     async def nx_read_lightness(self, dst: int) -> int | None:
         """Luminosité réelle en % (0 = éteinte), d'après la « present lightness » de Light CTL Status.
 
-        Vérifié le 26/11/2026 sur une Candle DIM : 0 éteinte, valeur envoyée une fois allumée, conservée après
+        Vérifié sur une Candle DIM : 0 éteinte, valeur envoyée une fois allumée, conservée après
         une coupure de courant. Generic OnOff et Light Lightness, eux, ne reflètent pas la lumière."""
         r = await self.ctl_get(dst)
         if r is None or len(r) < 4:

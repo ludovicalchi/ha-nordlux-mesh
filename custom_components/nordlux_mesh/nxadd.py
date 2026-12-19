@@ -4,7 +4,7 @@ Après réinitialisation, une ampoule PHY6222 rejoint seule un réseau d'usine ;
 indiquent alors « clés non configurées ». L'app Nordlux (InformationConfigOfDevices2 / ConfigNodeRequest)
 lui écrit en clair, sur un service GATT propriétaire, 6 messages de 18 octets : NetKey, AppKey, nouvelle
 adresse unicast, n° de pièce et adresse de publication. L'ampoule se configure ensuite seule.
-Validé le 26/11/2026 sur une Candle DIM (tools/mesh_provision.py nx-add).
+Validé sur une Candle DIM (tools/mesh_provision.py nx-add).
 """
 from __future__ import annotations
 

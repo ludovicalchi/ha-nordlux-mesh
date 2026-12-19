@@ -39,7 +39,7 @@ _adv_logged: dict[str, tuple] = {}
 def _log_adv(si: bluetooth.BluetoothServiceInfoBleak, info: dict | None) -> None:
     """Diagnostic (DEBUG) : contenu des annonces d'une ampoule Nordlux, écrit à chaque changement. Sert à
     décoder les modèles dont les données fabricant 0x6E78 ne sont pas reconnues (E27 SMD fw 10 : jamais
-    décodées, constaté le 14/12/2026)."""
+    décodées)."""
     if NX_COMPANY not in si.manufacturer_data and not si.address.upper().startswith(NX_OUI):
         return
     content = (tuple(sorted((k, bytes(v).hex()) for k, v in si.manufacturer_data.items())),
@@ -105,7 +105,7 @@ def adv_info(hass: HomeAssistant, macs: dict[str, int] | None = None) -> dict[in
 
     L'adresse unicast vient de l'annonce, sinon de `macs` (adresse Bluetooth -> unicast) : les E27 SMD
     annoncent 0000 à la place de leur adresse. Leur annonce ne donne pas non plus la version : les octets lus
-    comme « 27.3 » restent identiques en fw 10 et en fw 27.3 (constaté le 14/12/2026). La version n'est donc
+    comme « 27.3 » restent identiques en fw 10 et en fw 27.3. La version n'est donc
     retenue que pour une annonce qui porte l'adresse mesh (None sinon)."""
     out: dict[int, dict[str, Any]] = {}
     for si in bluetooth.async_discovered_service_info(hass, connectable=False):
@@ -286,8 +286,8 @@ class NordluxMeshHub:
             _LOGGER.debug("Proxy %s injoignable : %s", mac, why)
             errors.append(f"{mac} : {why}")
 
-        # Un proxy débranché reste « visible » ~3 min pour HA et coûtait 3 essais de ~20 s (constaté le
-        # 18/12/2026) : ceux entendus récemment passent devant, un seul essai chacun s'il y a un suivant.
+        # Un proxy débranché reste « visible » ~3 min pour HA et coûtait 3 essais de ~20 s :
+        # ceux entendus récemment passent devant, un seul essai chacun s'il y a un suivant.
         now = time.monotonic()
 
         def stale(mac: str) -> bool:
@@ -302,7 +302,7 @@ class NordluxMeshHub:
                 continue
             try:
                 # Jamais de table GATT mémorisée : les ampoules Nordlux décalent leurs handles à chaque
-                # connexion (+24 : 66, 90, 114… constaté le 28/11/2026), toute table en cache est périmée.
+                # connexion (+24 : 66, 90, 114…), toute table en cache est périmée.
                 client = await establish_connection(BleakClientWithServiceCache, device, f"nordlux {mac}",
                                                     max_attempts=3 if len(proxies) == 1 else 1,
                                                     use_services_cache=False)

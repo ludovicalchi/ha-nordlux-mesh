@@ -150,7 +150,7 @@ class NordluxFirmwareUpdate(CoordinatorEntity, UpdateEntity):
     def _progress(self, pct: float) -> None:
         value = int(pct)
         # Home Assistant remet in_progress à False quand l'appelant abandonne (délai d'un client dépassé),
-        # alors que le flashage continue en tâche de fond (constaté le 14/12/2026) : on le rétablit.
+        # alors que le flashage continue en tâche de fond : on le rétablit.
         if value != self._attr_update_percentage or not self._attr_in_progress:
             self._attr_in_progress = True
             self._attr_update_percentage = value
@@ -203,7 +203,7 @@ class NordluxFirmwareUpdate(CoordinatorEntity, UpdateEntity):
         if version and latest and version != latest:
             raise HomeAssistantError(f"Seule la dernière version publiée ({latest}) peut être installée.")
         # Flashage en tâche de fond : si l'appelant abandonne (navigateur fermé, délai d'un client dépassé),
-        # l'installation continue au lieu d'être coupée en plein milieu (constaté le 28/11/2026).
+        # l'installation continue au lieu d'être coupée en plein milieu.
         if self._install_task is None or self._install_task.done():
             self._install_task = self._entry.async_create_background_task(
                 self.hass, self._async_run_install(beacon, mac), f"nordlux_mesh firmware 0x{self._unicast:04X}")
@@ -237,7 +237,7 @@ class NordluxFirmwareUpdate(CoordinatorEntity, UpdateEntity):
                 else:
                     log("déjà en mode mise à jour (installation précédente interrompue)")
                 # Le bootloader accepte de reprendre l'envoi depuis le début après une erreur ou une coupure
-                # (constaté le 28/11/2026 : erreur GATT 133 au premier essai, puis reprise acceptée).
+                # (par exemple une erreur GATT 133 au premier essai).
                 for attempt in range(1, OTA_ATTEMPTS + 1):
                     device = await self._wait_device(boot, BOOTLOADER_WAIT_S)
                     try:
