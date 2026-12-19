@@ -339,7 +339,7 @@ class NordluxMeshHub:
         async def _read(link: ProxyLink) -> tuple[dict[int, int | None], dict[int, int]]:
             got: dict[int, bytes] = {}
             todo = list(unicasts)
-            reused, heard = link.connected, False
+            heard = False
 
             def yielded() -> bool:
                 return self._commands_waiting > 0
@@ -356,8 +356,9 @@ class NordluxMeshHub:
             if todo and yielded():
                 _LOGGER.debug("Lecture interrompue par une commande, sans réponse de %s", _addrs(todo))
                 unicasts_read = list(got)
-            elif not heard and reused:
-                # Lien gardé ouvert qui ne relaie plus : run() reconnecte et relit.
+            elif not heard:
+                # Lien qui ne relaie rien, même neuf (cache GATT du proxy périmé après un redémarrage de HA, non
+                # testé en réel) : run() reconnecte en vidant le cache, et relit.
                 raise NoReplyError("aucune ampoule n'a répondu, lien proxy probablement périmé")
             else:
                 unicasts_read = unicasts

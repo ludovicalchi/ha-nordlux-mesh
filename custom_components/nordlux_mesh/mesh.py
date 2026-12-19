@@ -265,6 +265,11 @@ class ProxyLink:
     async def open(self) -> None:
         if self.connected:
             return
+        if self._client is not None:
+            # Connexion tombée d'elle-même : la table GATT mise en cache par le proxy ESP32 est périmée (les
+            # handles changent à chaque connexion), la première écriture échouerait (« Illegal parameter »).
+            client, self._client = self._client, None
+            await self._release(client, clear_cache=True)
         self._queue = asyncio.Queue()
         client = await self._connect()
         try:
