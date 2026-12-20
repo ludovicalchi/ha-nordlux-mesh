@@ -170,7 +170,8 @@ Builder = Callable[[ProxyLink], bytes]
 
 @dataclass
 class _Command:
-    """Commande en attente d'envoi : messages d'une ampoule, construits une seule fois (TID conservé)."""
+    """Commande en attente d'envoi : messages d'une ampoule, construits une fois (TID conservé pour les renvois,
+    sauf si l'ampoule lue ne l'a pas appliquée)."""
     cid: int
     dst: int
     builders: list[Builder]
@@ -398,7 +399,8 @@ class NordluxMeshHub:
 
         Les commandes émises à moins de BATCH_WINDOW_S d'intervalle sont écrites à la suite, puis leurs
         réponses attendues ensemble. Une ampoule qui ne répond pas reçoit ses messages encore
-        COMMAND_RETRIES fois, avec les mêmes TID, mais en 825f : son état est alors lu."""
+        COMMAND_RETRIES fois, avec les mêmes TID, mais en 825f : son état est alors lu. Si la lecture montre
+        la commande non appliquée, le renvoi suivant prend de nouveaux TID."""
         self._command_id += 1
         self._latest[dst] = self._command_id
         fut: asyncio.Future = self.hass.loop.create_future()
@@ -468,17 +470,25 @@ class NordluxMeshHub:
                         await asyncio.sleep(GROUP_SETTLE_S + min(GROUP_MAX_TRANSITION_S, max(
                             (transition_seconds(p[9]) for c in todo if c.dst in quiet for p in c.payloads
                              if p[:2] == OP_CTL_SET), default=0)))
+                read: set[int] = set()
                 if silent:
                     _LOGGER.debug("Pas de statut reçu de %s : lecture de leur état", _addrs(silent))
                     more, h2 = await link.send_many([(u, OP_CTL_GET) for u in silent], OP_CTL_STATUS,
                                                     {u: 1 for u in silent}, accept={u: accept[u] for u in silent})
                     h = h or h2
+                    read = set(more)
                     for u, r in more.items():
                         replies.setdefault(u, []).extend(r)
                 heard = heard or h
                 for u, r in replies.items():
                     got[u] = next((st for st in reversed(r) if accept[u](st)), r[-1])
                 todo = [c for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
+                # Lue mais pas appliquée : l'ampoule a pu ignorer ce TID comme déjà vu (issue #1, 0x2021 a
+                # ignoré trois envois du même TID puis obéi au suivant) ; un nouveau TID ne risque rien.
+                if attempt < COMMAND_RETRIES and (stale := [c for c in todo if c.dst in read]):
+                    for c in stale:
+                        c.payloads = [build(link) for build in c.builders]
+                    _LOGGER.debug("Commande non appliquée par %s : nouveau TID", _addrs(c.dst for c in stale))
                 # Après un envoi au groupe (déjà en 825f), une confirmation tardive vient d'une réponse perdue.
                 if not group and (new := quiet - unconfirmed - {c.dst for c in todo} - self._acks - self._unack):
                     self._unack |= new
