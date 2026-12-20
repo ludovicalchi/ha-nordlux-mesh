@@ -24,7 +24,7 @@ from homeassistant.helpers.storage import STORAGE_DIR, Store
 from .const import (
     BATCH_WINDOW_S, COMMAND_RETRIES, CONF_APPKEY, CONF_KEEP_OPEN, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY,
     CONF_PROXIES, CONF_SRC, DOMAIN, GROUP_MAX_TRANSITION_S, GROUP_SETTLE_S, IDLE_DISCONNECT_S, PROXY_FRESH_S, READ_RETRIES,
-    SEQ_BLOCK, STORAGE_VERSION,
+    SEQ_BLOCK, SEQ_MAX, STORAGE_VERSION,
 )
 from .mesh import (
     NX_TEMP_ON, OP_CTL_GET, OP_CTL_SET, OP_CTL_STATUS, OP_NX_RGB, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink,
@@ -253,14 +253,16 @@ def group_payloads(commands: list[_Command], members: set[int],
     return longest, room
 
 
-def _highest_seq_hwm(folder: str) -> int:
-    """Plus grande borne SEQ enregistrée dans `folder` par une entrée nordlux_mesh, même supprimée.
-    Le fork ljndk/nordlux-mesh utilise le même nom de fichier et le même format (issue #3)."""
+def _highest_seq_hwm(folder: str, src: int) -> int:
+    """Plus grande borne SEQ de l'adresse source `src` enregistrée dans `folder` par une entrée nordlux_mesh,
+    même supprimée. Un fichier sans borne par adresse (ancien format, ou fork ljndk/nordlux-mesh, même nom
+    de fichier, issue #3) ne dit pas son adresse : sa borne vaut pour toutes."""
     best = 1
     for path in Path(folder).glob(f"{DOMAIN}.*.seq"):
         try:
-            best = max(best, int(json.loads(path.read_text(encoding="utf-8"))["data"]["seq_hwm"]))
-        except (OSError, ValueError, KeyError, TypeError):
+            data = json.loads(path.read_text(encoding="utf-8"))["data"]
+            best = max(best, int(data["seq"].get(str(src), 1) if "seq" in data else data["seq_hwm"]))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
     return best
 
@@ -272,6 +274,7 @@ class NordluxMeshHub:
         self._store: Store[dict[str, int]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.seq")
         self._seq = 1
         self._hwm = 1
+        self._hwm_by_src: dict[str, int] = {}  # borne SEQ de chaque adresse source déjà utilisée par l'entrée
         self._lock = asyncio.Lock()
         self._idle_unsub: Callable[[], None] | None = None
         self.proxies: list[str] = [m.strip().upper() for m in entry_value(entry, CONF_PROXIES, "").split(",") if m.strip()]
@@ -291,22 +294,21 @@ class NordluxMeshHub:
         self._unack: set[int] = set()  # ampoules qui n'obéissent qu'au 825f (E27 Decorative fw 7, issue #1)
 
     async def async_setup(self) -> None:
-        data = await self._store.async_load()
-        if data is None:
-            # Nouvelle entrée : les ampoules se souviennent encore du SEQ d'une installation précédente
-            # avec la même adresse source et rejettent tout SEQ plus bas (anti-rejeu).
-            hwm = await self.hass.async_add_executor_job(_highest_seq_hwm, self.hass.config.path(STORAGE_DIR))
-            if hwm > 1:
-                _LOGGER.info("Nouvelle entrée : SEQ repris à %d, borne d'une installation précédente", hwm)
-            data = {"seq_hwm": hwm}
-        # On repart de la borne haute enregistrée : les SEQ réservés mais non utilisés sont perdus,
-        # jamais réutilisés.
-        self._seq = self._hwm = int(data.get("seq_hwm", 1))
+        src = int(entry_value(self.entry, CONF_SRC))
+        data = await self._store.async_load() or {}
+        self._hwm_by_src = data.get("seq") or ({str(src): data["seq_hwm"]} if "seq_hwm" in data else {})
+        # Les ampoules suivent le SEQ par adresse source et rejettent tout SEQ plus bas (anti-rejeu) : on reprend
+        # au plus grand compteur de cette adresse, y compris celui d'une installation précédente. On repart de la
+        # borne haute : les SEQ réservés mais non utilisés sont perdus, jamais réutilisés.
+        self._seq = self._hwm = await self.hass.async_add_executor_job(
+            _highest_seq_hwm, self.hass.config.path(STORAGE_DIR), src)
+        if self._hwm > self._hwm_by_src.get(str(src), 1):
+            _LOGGER.info("SEQ de 0x%04X repris à %d, borne d'une installation précédente", src, self._hwm)
         self.net = MeshNetwork(
             bytes.fromhex(entry_value(self.entry, CONF_NETKEY)),
             bytes.fromhex(entry_value(self.entry, CONF_APPKEY)),
             int(entry_value(self.entry, CONF_IV_INDEX, 0)),
-            int(entry_value(self.entry, CONF_SRC)),
+            src,
             self._alloc_seq,
         )
         # Le filtre du proxy laisse aussi passer ce qui est adressé au groupe de la maison : les ampoules
@@ -324,8 +326,15 @@ class NordluxMeshHub:
 
     async def _reserve_seq(self, needed: int = 8) -> None:
         if self._seq + needed >= self._hwm:
-            self._hwm = self._seq + needed + SEQ_BLOCK
-            await self._store.async_save({"seq_hwm": self._hwm})
+            assert self.net is not None
+            if self._seq + needed > SEQ_MAX + 1:
+                raise HomeAssistantError(
+                    f"Compteur SEQ épuisé pour l'adresse source 0x{self.net.src:04X} : choisissez une autre adresse "
+                    "source libre dans les options de l'intégration")
+            self._hwm = min(self._seq + needed + SEQ_BLOCK, SEQ_MAX + 1)
+            self._hwm_by_src[str(self.net.src)] = self._hwm
+            # seq_hwm : borne de l'adresse en cours, lue par une version antérieure en cas de retour en arrière.
+            await self._store.async_save({"seq": self._hwm_by_src, "seq_hwm": self._hwm})
 
     async def _connect(self):
         errors = []
