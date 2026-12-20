@@ -25,7 +25,7 @@ from .const import (
     SEQ_BLOCK, STORAGE_VERSION,
 )
 from .mesh import (
-    NX_TEMP_ON, OP_CTL_GET, OP_CTL_SET, OP_CTL_STATUS, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink,
+    NX_TEMP_ON, OP_CTL_GET, OP_CTL_SET, OP_CTL_STATUS, OP_NX_RGB, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink,
     status_matches, transition_seconds, unacknowledged,
 )
 from .nxadd import HOUSE_GROUP, HOUSE_ROOM, NX_COMPANY, parse_nx_mfr
@@ -188,8 +188,19 @@ def interleave(commands: list[_Command]) -> list[tuple[int, bytes]]:
 
 
 def _without_tid(access: bytes) -> bytes:
-    """Light CTL Set sans son TID (octet 8 : opcode 2, lightness 2, température 2, delta UV 2, puis TID)."""
-    return access[:8] + access[9:]
+    """Light CTL Set sans son TID (octet 8 : opcode 2, lightness 2, température 2, delta UV 2, puis TID). Une
+    couleur ou un effet n'en a pas."""
+    return access[:8] + access[9:] if access[:2] == OP_CTL_SET else access
+
+
+def _for_room(access: bytes, room: int, link: ProxyLink) -> bytes:
+    """Le message pour le groupe, comme l'app : n° de pièce dans l'octet delay d'un Light CTL Set (en 825f,
+    avec son propre TID), dans l'octet pièce d'une couleur (durée 2 au lieu de 4) ou d'un effet."""
+    if access[:2] == OP_CTL_SET:
+        return unacknowledged(access[:8] + bytes([link.next_tid(), access[9], room]))
+    if access[:3] == OP_NX_RGB:
+        return access[:8] + bytes([2, room]) + access[10:]
+    return access[:4] + bytes([room]) + access[5:]
 
 
 def _is_on(access: bytes) -> bool:
@@ -200,7 +211,7 @@ def _is_on(access: bytes) -> bool:
 def group_payloads(commands: list[_Command], members: set[int],
                     rooms: dict[int, int | None]) -> tuple[list[bytes], int] | None:
     """Messages à envoyer une seule fois au groupe HOUSE_GROUP, comme l'app pour la maison ou une pièce, et le
-    n° de pièce à mettre dans leur octet delay (HOUSE_ROOM : toute la maison) ; None si l'envoi doit rester
+    n° de pièce à y mettre (HOUSE_ROOM : toute la maison) ; None si l'envoi doit rester
     ampoule par ampoule.
 
     Il faut que les commandes visent au moins deux ampoules, et toutes les ampoules connues (`members`), ou
@@ -210,9 +221,6 @@ def group_payloads(commands: list[_Command], members: set[int],
     luminosité reprend sa valeur, puis la luminosité demandée suit). Et que la transition soit courte : la
     confirmation attend sa fin."""
     if len(commands) < 2:
-        return None
-    if any(p[:2] != OP_CTL_SET for c in commands for p in c.payloads or []):
-        _LOGGER.debug("Pas d'envoi au groupe : couleur ou effet")
         return None
     room: int | None = HOUSE_ROOM
     if (targets := {c.dst for c in commands}) != members:
@@ -235,7 +243,8 @@ def group_payloads(commands: list[_Command], members: set[int],
         if [_without_tid(x) for x in p] != ref[extra:] or not all(_is_on(x) for x in longest[:extra]):
             _LOGGER.debug("Pas d'envoi au groupe : commandes différentes selon les ampoules")
             return None
-    if any(len(p) < 10 or transition_seconds(p[9]) > GROUP_MAX_TRANSITION_S for p in longest):
+    if any(p[:2] == OP_CTL_SET and (len(p) < 10 or transition_seconds(p[9]) > GROUP_MAX_TRANSITION_S)
+           for p in longest):
         _LOGGER.debug("Pas d'envoi au groupe : transition de plus de %s s", GROUP_MAX_TRANSITION_S)
         return None
     return longest, room
@@ -433,15 +442,15 @@ class NordluxMeshHub:
                 if attempt == 0 and group:
                     # Un seul message pour toutes les ampoules, avec son propre TID : elles changent ensemble.
                     # En 825f comme l'app : les ampoules qui ignorent le 825e (issue #1) obéissent aussi. Comme
-                    # l'app, le n° de pièce va dans l'octet delay ; seules les ampoules de cette pièce obéissent.
+                    # l'app, le n° de pièce va dans le message (_for_room) ; seules les ampoules de cette pièce
+                    # obéissent.
                     # Aucune ne répond ni ne publie son nouvel état : il est lu dès la transition finie ; celles
                     # qui ne l'ont pas appliqué reçoivent ensuite leur propre message.
                     payloads, room = group
-                    items = [(HOUSE_GROUP, unacknowledged(p[:8] + bytes([link.next_tid(), p[9], room])))
-                             for p in payloads]
+                    items = [(HOUSE_GROUP, _for_room(p, room, link)) for p in payloads]
                     _LOGGER.debug("Même commande pour %s : envoi au groupe 0x%04X", "toutes les ampoules"
                                   if room == HOUSE_ROOM else f"la pièce {room}", HOUSE_GROUP)
-                    settle = max(transition_seconds(p[9]) for p in payloads)
+                    settle = max((transition_seconds(p[9]) for p in payloads if p[:2] == OP_CTL_SET), default=0)
                     replies, h = await link.send_many(items, OP_CTL_STATUS, want, timeout=settle,
                                                       accept=accept)
                     silent = [c.dst for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
