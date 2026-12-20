@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
@@ -17,7 +19,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later
-from homeassistant.helpers.storage import Store
+from homeassistant.helpers.storage import STORAGE_DIR, Store
 
 from .const import (
     BATCH_WINDOW_S, COMMAND_RETRIES, CONF_APPKEY, CONF_KEEP_OPEN, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY,
@@ -251,6 +253,18 @@ def group_payloads(commands: list[_Command], members: set[int],
     return longest, room
 
 
+def _highest_seq_hwm(folder: str) -> int:
+    """Plus grande borne SEQ enregistrée dans `folder` par une entrée nordlux_mesh, même supprimée.
+    Le fork ljndk/nordlux-mesh utilise le même nom de fichier et le même format (issue #3)."""
+    best = 1
+    for path in Path(folder).glob(f"{DOMAIN}.*.seq"):
+        try:
+            best = max(best, int(json.loads(path.read_text(encoding="utf-8"))["data"]["seq_hwm"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return best
+
+
 class NordluxMeshHub:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
@@ -277,7 +291,14 @@ class NordluxMeshHub:
         self._unack: set[int] = set()  # ampoules qui n'obéissent qu'au 825f (E27 Decorative fw 7, issue #1)
 
     async def async_setup(self) -> None:
-        data = await self._store.async_load() or {}
+        data = await self._store.async_load()
+        if data is None:
+            # Nouvelle entrée : les ampoules se souviennent encore du SEQ d'une installation précédente
+            # avec la même adresse source et rejettent tout SEQ plus bas (anti-rejeu).
+            hwm = await self.hass.async_add_executor_job(_highest_seq_hwm, self.hass.config.path(STORAGE_DIR))
+            if hwm > 1:
+                _LOGGER.info("Nouvelle entrée : SEQ repris à %d, borne d'une installation précédente", hwm)
+            data = {"seq_hwm": hwm}
         # On repart de la borne haute enregistrée : les SEQ réservés mais non utilisés sont perdus,
         # jamais réutilisés.
         self._seq = self._hwm = int(data.get("seq_hwm", 1))
