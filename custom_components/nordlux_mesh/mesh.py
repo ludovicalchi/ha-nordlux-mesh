@@ -134,11 +134,20 @@ class MeshNetwork:
                  seq_alloc: Callable[[], int]) -> None:
         self.nid, self.ek, self.pk = k2(netkey)
         self.network_id = k3(netkey)
+        self.beacon_key = k1(netkey, s1(b"nkbk"), b"id128\x01")
         self.appkey = appkey
         self.aid = k4(appkey)
         self.iv = iv_index
         self.src = src
         self._seq_alloc = seq_alloc
+
+    def beacon_iv(self, beacon: bytes) -> int | None:
+        """IV index d'émission annoncé par une balise réseau sécurisée de ce réseau, authentifiée par la NetKey ;
+        None sinon. Pendant une mise à jour (drapeau IV Update), on émet encore avec l'IV précédent."""
+        if (len(beacon) < 22 or beacon[0] != 0x01 or beacon[2:10] != self.network_id
+                or _cmac(self.beacon_key, beacon[1:14])[:8] != beacon[14:22]):
+            return None
+        return int.from_bytes(beacon[10:14], "big") - (beacon[1] >> 1 & 1)
 
     def _net(self, ctl: int, ttl: int, dst: int, transport: bytes, seq: int, proxy: bool = False) -> bytes:
         ctl_ttl = (ctl << 7) | ttl
@@ -269,6 +278,8 @@ class ProxyLink:
         self._queue: asyncio.Queue[bytes] = asyncio.Queue()
         self._extra_filter = extra_filter or []
         self._tid = int(time.time()) & 0xFF
+        # Nouvel IV index annoncé par la balise : le hub l'applique avant la commande suivante (remise à zéro du SEQ).
+        self.on_iv: Callable[[int], None] | None = None
 
     @property
     def connected(self) -> bool:
@@ -327,13 +338,12 @@ class ProxyLink:
 
     def _handle(self, raw: bytes):
         r = self.net.decode(raw)
-        if r and r[0] == "beacon":
-            b = r[3]
-            if len(b) >= 14 and b[0] == 0x01 and b[2:10] == self.net.network_id:
-                iv = int.from_bytes(b[10:14], "big")
-                if iv != self.net.iv:
-                    _LOGGER.info("IV index mis à jour par la balise réseau : %s -> %s", self.net.iv, iv)
-                    self.net.iv = iv
+        if r and r[0] == "beacon" and (iv := self.net.beacon_iv(r[3])) is not None and iv != self.net.iv:
+            if self.on_iv:
+                self.on_iv(iv)
+            else:
+                _LOGGER.info("IV index mis à jour par la balise réseau : %s -> %s", self.net.iv, iv)
+                self.net.iv = iv
         return r
 
     def _on_notify(self, _handle, data) -> None:
