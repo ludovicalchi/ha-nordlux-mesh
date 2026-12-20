@@ -211,11 +211,14 @@ def group_payloads(commands: list[_Command], members: set[int],
     confirmation attend sa fin."""
     if len(commands) < 2:
         return None
+    if any(p[:2] != OP_CTL_SET for c in commands for p in c.payloads or []):
+        _LOGGER.debug("Pas d'envoi au groupe : couleur ou effet")
+        return None
     room: int | None = HOUSE_ROOM
     if (targets := {c.dst for c in commands}) != members:
         found = {rooms.get(u) for u in targets}
         room = found.pop() if len(found) == 1 else None
-        if room in (None, HOUSE_ROOM):  # la pièce 1 de l'app (par défaut) vaut toute la maison
+        if room in (None, 0, HOUSE_ROOM):  # les pièces 0 et 1 valent toute la maison
             _LOGGER.debug("Pas d'envoi au groupe : ampoule(s) connue(s) non visée(s) %s, et pas une pièce entière",
                           _addrs(members - targets))
             return None
@@ -419,6 +422,8 @@ class NordluxMeshHub:
             heard = False
             todo = commands
             group = group_payloads(commands, self.all_lights(), self.rooms())
+            # Commande finie par un effet : aucun Light CTL Set à confirmer, l'état est seulement lu ensuite.
+            unconfirmed = {c.dst for c in commands if c.payloads[-1][:2] != OP_CTL_SET}
             for attempt in range(1 + COMMAND_RETRIES):
                 # Une ampoule est servie quand un de ses statuts montre son dernier message appliqué : un
                 # statut seul ne suffit pas (celui d'« allumer » quand la luminosité qui suivait s'est perdue).
@@ -443,7 +448,7 @@ class NordluxMeshHub:
                 else:
                     # Certaines ampoules ignorent le 825e mais obéissent au 825f, sans y répondre (issue #1) :
                     # les renvois l'utilisent, puis l'état est lu. Cela rattrape aussi une réponse perdue.
-                    quiet = {c.dst for c in todo if attempt or c.dst in self._unack}
+                    quiet = {c.dst for c in todo if attempt or c.dst in self._unack or c.dst in unconfirmed}
                     replies, h = await link.send_many(
                         [(u, unacknowledged(p) if u in quiet else p) for u, p in interleave(todo)], OP_CTL_STATUS,
                         {u: 1 for u in want if u not in quiet}, accept=accept)
@@ -452,7 +457,8 @@ class NordluxMeshHub:
                         # shortcut: état lu 2 s au plus après l'envoi, une transition plus longue finit non
                         # confirmée ; attendre sa fin si une ampoule en 825f en a besoin.
                         await asyncio.sleep(GROUP_SETTLE_S + min(GROUP_MAX_TRANSITION_S, max(
-                            transition_seconds(p[9]) for c in todo if c.dst in quiet for p in c.payloads)))
+                            (transition_seconds(p[9]) for c in todo if c.dst in quiet for p in c.payloads
+                             if p[:2] == OP_CTL_SET), default=0)))
                 if silent:
                     _LOGGER.debug("Pas de statut reçu de %s : lecture de leur état", _addrs(silent))
                     more, h2 = await link.send_many([(u, OP_CTL_GET) for u in silent], OP_CTL_STATUS,
@@ -465,7 +471,7 @@ class NordluxMeshHub:
                     got[u] = next((st for st in reversed(r) if accept[u](st)), r[-1])
                 todo = [c for c in todo if not any(accept[c.dst](st) for st in replies.get(c.dst, ()))]
                 # Après un envoi au groupe (déjà en 825f), une confirmation tardive vient d'une réponse perdue.
-                if not group and (new := quiet - {c.dst for c in todo} - self._acks - self._unack):
+                if not group and (new := quiet - unconfirmed - {c.dst for c in todo} - self._acks - self._unack):
                     self._unack |= new
                     _LOGGER.debug("Ampoule(s) %s : 825f utilisé dès le premier envoi désormais", _addrs(new))
                 if not todo:

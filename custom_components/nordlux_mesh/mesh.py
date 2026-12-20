@@ -39,6 +39,10 @@ NX_TEMP_KEEP = 901
 NX_LIGHTNESS_KEEP = 101
 # Opcode vendeur 0xE1, société 0x1111 (modèle 0x3333), données 0A 00 = réinitialisation
 NX_RESET_ACCESS = bytes([0xE1, 0x11, 0x11, 0x0A, 0x00])
+# Messages constructeur des ampoules couleur (société 0x1111, sans réponse ni TID) : couleur et effets.
+OP_NX_RGB = b"\xd2\x11\x11"
+OP_NX_EFFECT = b"\xd4\x11\x11"
+NX_ROOM_ALL = 1  # n° de pièce que l'app met pour une ampoule seule : toute la maison
 
 # Écart entre deux écritures successives sur le proxy : sans réponse, les écritures n'ont aucun contrôle de
 # flux à travers un proxy ESPHome, et l'ampoule proxy relaie les messages un par un.
@@ -237,8 +241,20 @@ def nx_ctl_access(lightness_pct: int, temperature: int, transition: int, tid: in
 
 
 def unacknowledged(access: bytes) -> bytes:
-    """Le même Light CTL Set, sans demande de réponse (825f) : le seul que l'app envoie."""
-    return OP_CTL_SET_UNACK + access[2:]
+    """Le même Light CTL Set, sans demande de réponse (825f) : le seul que l'app envoie. Un autre message
+    (couleur, effet) est rendu tel quel."""
+    return OP_CTL_SET_UNACK + access[2:] if access[:2] == OP_CTL_SET else access
+
+
+def nx_rgb_access(r: int, g: int, b: int, pct: int) -> bytes:
+    """Couleur, comme l'app : R, V, B, uv (2 octets), durée (4), pièce, luminosité 1–100 %. L'ampoule lit
+    toujours 8 octets ; plus court, elle complète avec des restes de sa mémoire."""
+    return OP_NX_RGB + bytes([r & 0xFF, g & 0xFF, b & 0xFF, 0, 0, 4, NX_ROOM_ALL, max(1, min(100, int(pct)))])
+
+
+def nx_effect_access(kind: int, value: int) -> bytes:
+    """Effet intégré, comme l'app : type (3 bougie, 4 cycle de couleurs), pièce, uv (2 octets), valeur."""
+    return OP_NX_EFFECT + bytes([kind, NX_ROOM_ALL, 0, 0, value & 0xFF])
 
 
 # ------------------------------------------------------------------ lien proxy
