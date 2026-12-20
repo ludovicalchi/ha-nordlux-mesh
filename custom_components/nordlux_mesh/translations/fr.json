@@ -14,7 +14,7 @@
         "description": "Comment configurer le réseau mesh ?",
         "menu_options": {
           "cloud": "Depuis mon compte Nordlux (clés et ampoules récupérées automatiquement)",
-          "manual": "Saisie manuelle des clés et des ampoules"
+          "local": "Nouveau réseau sans compte Nordlux (clés créées ici, ampoules ajoutées depuis Home Assistant)"
         }
       },
       "cloud": {
@@ -42,22 +42,16 @@
           "devices": "Ampoules, une par ligne : Nom = 0x2005"
         }
       },
-      "manual": {
-        "title": "Réseau mesh Nordlux Smart",
-        "description": "Clés du réseau Bluetooth Mesh (obtenues avec tools/nordlux_mesh_keys.py), proxys BLE auxquels se connecter, et ampoules à piloter.",
+      "local": {
+        "title": "Nouveau réseau mesh Nordlux",
+        "description": "Home Assistant crée les clés d'un nouveau réseau Bluetooth Mesh, sans l'app ni le compte Nordlux. Ajoutez ensuite chaque ampoule par Configurer → Ajouter une ampoule Nordlux réinitialisée, après l'avoir réinitialisée. Les ampoules de ce réseau n'apparaissent pas dans l'app Nordlux ; pour rendre une ampoule à l'app, réinitialisez-la.",
         "data": {
           "name": "Nom",
-          "netkey": "NetKey (32 caractères hexadécimaux)",
-          "appkey": "AppKey (32 caractères hexadécimaux)",
-          "iv_index": "IV index",
-          "source_address": "Adresse source de Home Assistant (unicast inutilisée, ex. 0x7F10)",
-          "proxies": "Adresses MAC BLE des proxys mesh, séparées par des virgules (bridge en premier)",
-          "devices": "Ampoules, une par ligne : Nom = 0x2005"
+          "source_address": "Adresse source de Home Assistant (unicast inutilisée, ex. 0x7F10)"
         }
       }
     },
     "error": {
-      "invalid_key": "32 caractères hexadécimaux attendus.",
       "invalid_source": "Adresse unicast attendue, entre 0x0001 et 0x7FFF.",
       "invalid_proxies": "Adresses MAC attendues, du type AA:BB:CC:DD:EE:FF, séparées par des virgules.",
       "invalid_devices": "Une ligne par ampoule attendue : Nom = 0x2005 (adresses unicast uniques).",
@@ -105,7 +99,8 @@
         "description": "Réinitialisez d'abord l'ampoule (3 extinctions/rallumages : elle clignote). Home Assistant recherche les ampoules en attente de clés via ses adaptateurs et proxys Bluetooth. L'ampoule reçoit les clés de ce réseau mesh et une adresse dans 0x7E00–0x7EFF ; elle n'apparaîtra pas dans l'app Nordlux.",
         "data": {
           "mac": "Ampoule",
-          "name": "Nom"
+          "name": "Nom",
+          "area": "Pièce (les ampoules d'une même pièce réagissent aux mêmes messages de groupe)"
         }
       },
       "account": {

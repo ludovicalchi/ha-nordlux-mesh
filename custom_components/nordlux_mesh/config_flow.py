@@ -1,10 +1,11 @@
 """Assistant de configuration : depuis le compte Nordlux (clés, ampoules et proxys récupérés
-automatiquement) ou par saisie manuelle des clés du réseau mesh, des proxys BLE et des ampoules."""
+automatiquement), ou nouveau réseau sans compte (clés générées, ampoules ajoutées depuis Home Assistant)."""
 from __future__ import annotations
 
 import asyncio
 import logging
 import re
+import secrets
 from collections.abc import Mapping
 from typing import Any
 
@@ -15,23 +16,25 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_EMAIL, CONF_NAME, CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers.selector import (
-    SelectOptionDict, SelectSelector, SelectSelectorConfig, TextSelector, TextSelectorConfig, TextSelectorType,
+    AreaSelector, SelectOptionDict, SelectSelector, SelectSelectorConfig, TextSelector, TextSelectorConfig, TextSelectorType,
 )
 
 from .cloud import CloudAuthError, CloudError, CloudHouse, NordluxCloud
 from .const import (
-    CONF_APPKEY, CONF_DEVICES, CONF_HOUSE, CONF_KEEP_OPEN, CONF_IV_INDEX, CONF_META, CONF_NETKEY, CONF_PROXIES, CONF_SRC,
+    CONF_APPKEY, CONF_DEVICES, CONF_HOUSE, CONF_KEEP_OPEN, CONF_IV_INDEX, CONF_LOCAL, CONF_META, CONF_NETKEY, CONF_PROXIES, CONF_SRC,
     DEFAULT_SRC, DOMAIN,
 )
 from .hub import merge_meta, parse_devices
 from .mesh import k3
-from .nxadd import NX_COMPANY, NX_WRITE, model_info, next_free_address, nx_config_messages, parse_nx_mfr
+from .nxadd import NX_COMPANY, NX_WRITE, area_room, model_info, next_free_address, nx_config_messages, parse_nx_mfr
 
 _LOGGER = logging.getLogger(__name__)
 CONF_MAC = "mac"
+CONF_AREA = "area"
 CONF_FORGET = "forget"
 CONF_SAVE = "save_credentials"
 VERIFY_TIMEOUT_S = 45
@@ -104,7 +107,6 @@ async def _async_nx_add(hass: HomeAssistant, mac: str, netkey: bytes, appkey: by
     except asyncio.TimeoutError as err:
         raise NxAddError("l'ampoule n'annonce pas sa nouvelle configuration") from err
 
-_HEX32 = re.compile(r"^[0-9a-fA-F]{32}$")
 _MAC = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 _MULTILINE = TextSelector(TextSelectorConfig(multiline=True))
 _PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
@@ -202,7 +204,7 @@ class NordluxMeshConfigFlow(ConfigFlow, domain=DOMAIN):
         self._creds: dict[str, str] = {}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["cloud", "manual"])
+        return self.async_show_menu(step_id="user", menu_options=["cloud", "local"])
 
     # --- Depuis le compte Nordlux
     async def async_step_cloud(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -259,39 +261,33 @@ class NordluxMeshConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"house": house.name, "count": str(len(house.lights))},
         )
 
-    # --- Saisie manuelle
-    async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    # --- Nouveau réseau sans compte : clés générées ici, ampoules ajoutées ensuite (Configurer)
+    async def async_step_local(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            data = _validate_common(user_input, errors)
-            for key in (CONF_NETKEY, CONF_APPKEY):
-                if not _HEX32.match(user_input[key].strip()):
-                    errors[key] = "invalid_key"
             src = _parse_src(user_input[CONF_SRC], errors)
             if not errors:
-                netkey = user_input[CONF_NETKEY].strip().lower()
+                netkey = secrets.token_bytes(16).hex()
                 network_id = _network_id(netkey)
                 await self.async_set_unique_id(network_id)
                 self._abort_if_unique_id_configured()
-                data.update({
+                data = {
                     CONF_NAME: user_input[CONF_NAME].strip() or "Nordlux",
                     CONF_NETKEY: netkey,
-                    CONF_APPKEY: user_input[CONF_APPKEY].strip().lower(),
+                    CONF_APPKEY: secrets.token_bytes(16).hex(),
+                    CONF_IV_INDEX: 0,
                     CONF_SRC: src,
-                })
+                    CONF_PROXIES: "",
+                    CONF_DEVICES: "",
+                    CONF_META: {},
+                    CONF_LOCAL: True,
+                }
                 return self.async_create_entry(title=f"{data[CONF_NAME]} ({network_id})", data=data)
-
-        defaults = user_input or {}
-        schema = vol.Schema({
-            vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, "Nordlux")): str,
-            vol.Required(CONF_NETKEY, default=defaults.get(CONF_NETKEY, "")): str,
-            vol.Required(CONF_APPKEY, default=defaults.get(CONF_APPKEY, "")): str,
-            vol.Required(CONF_IV_INDEX, default=defaults.get(CONF_IV_INDEX, 0)): vol.Coerce(int),
-            vol.Required(CONF_SRC, default=defaults.get(CONF_SRC, f"0x{DEFAULT_SRC:04X}")): str,
-            vol.Required(CONF_PROXIES, default=defaults.get(CONF_PROXIES, "")): str,
-            vol.Required(CONF_DEVICES, default=defaults.get(CONF_DEVICES, "")): _MULTILINE,
-        })
-        return self.async_show_form(step_id="manual", data_schema=schema, errors=errors)
+        cur = user_input or {}
+        return self.async_show_form(step_id="local", errors=errors, data_schema=vol.Schema({
+            vol.Required(CONF_NAME, default=cur.get(CONF_NAME, "Nordlux")): str,
+            vol.Required(CONF_SRC, default=cur.get(CONF_SRC, f"0x{DEFAULT_SRC:04X}")): str,
+        }))
 
     # --- Nouvelle authentification : identifiants refusés par le cloud (vérification du firmware)
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
@@ -333,7 +329,13 @@ class NordluxMeshOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         # Suppression : bouton « Supprimer » de l'appareil (réinitialisation à distance, cf. __init__.py).
-        return self.async_show_menu(step_id="init", menu_options=["add_light", "cloud", "account", "link"])
+        data = self.config_entry.data
+        # Sans compte : pas de mise à jour depuis le compte. Avec le compte (données venues de la maison) : une
+        # nouvelle ampoule s'ajoute dans l'app, puis par la mise à jour depuis le compte. Ancienne saisie manuelle
+        # ou installation depuis le compte antérieure à la 0.12.0 : les deux.
+        hidden = "cloud" if data.get(CONF_LOCAL) else "add_light" if CONF_META in data else None
+        return self.async_show_menu(step_id="init", menu_options=[
+            o for o in ("add_light", "cloud", "account", "link") if o != hidden])
 
     # --- Identifiants du compte Nordlux, communs à la mise à jour depuis le compte et à la vérification du firmware
     async def async_step_account(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -397,7 +399,11 @@ class NordluxMeshOptionsFlow(OptionsFlow):
                 name = (user_input.get(CONF_NAME) or "").replace("=", "-").replace("\n", " ").strip()
                 info = found[mac][0]
                 self._add = {"mac": mac, "name": name or "Ampoule Nordlux", "addr": addr,
-                             "code": info["beacon"], "version": info["version"]}
+                             "code": info["beacon"], "version": info["version"], "room_number": 1}
+                # Sans compte : la pièce Home Assistant choisie devient la pièce mesh, donnée à l'ajout.
+                if (area_id := user_input.get(CONF_AREA)) and (area := ar.async_get(self.hass).async_get_area(area_id)):
+                    self._add.update(area_id=area_id, room=area.name,
+                                     room_number=area_room(self._current().get(CONF_META) or {}, area_id))
                 self._add_task = None
                 return await self.async_step_add_light_run()
             errors["base"] = "light_gone"
@@ -407,10 +413,13 @@ class NordluxMeshOptionsFlow(OptionsFlow):
                                         errors=errors or {"base": "no_reset_lights"})
         options = [SelectOptionDict(value=mac, label=f"{mac} · {info['beacon']} v{info['version']} · {rssi} dBm")
                    for mac, (info, rssi) in sorted(found.items(), key=lambda x: -x[1][1])]
-        schema = vol.Schema({
+        fields = {
             vol.Required(CONF_MAC, default=options[0]["value"]): SelectSelector(SelectSelectorConfig(options=options)),
             vol.Required(CONF_NAME, default="Ampoule Nordlux"): str,
-        })
+        }
+        if self.config_entry.data.get(CONF_LOCAL):
+            fields[vol.Optional(CONF_AREA)] = AreaSelector()
+        schema = vol.Schema(fields)
         return self.async_show_form(step_id="add_light", data_schema=schema, errors=errors)
 
     async def async_step_add_light_run(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -418,7 +427,7 @@ class NordluxMeshOptionsFlow(OptionsFlow):
             data = self.config_entry.data
             self._add_task = self.hass.async_create_task(_async_nx_add(
                 self.hass, self._add["mac"], bytes.fromhex(data[CONF_NETKEY]), bytes.fromhex(data[CONF_APPKEY]),
-                self._add["addr"]))
+                self._add["addr"], self._add["room_number"]))
         if not self._add_task.done():
             return self.async_show_progress(
                 step_id="add_light_run", progress_action="adding_light", progress_task=self._add_task,
@@ -442,7 +451,8 @@ class NordluxMeshOptionsFlow(OptionsFlow):
         model = model_info(self._add["code"])
         meta[f"0x{self._add['addr']:04X}"] = {
             "source": "ha", "mac": self._add["mac"], "beacon": model[1] if model else "",
-            "version": self._add["version"], "room": "",
+            "version": self._add["version"], "room": self._add.get("room", ""),
+            "room_number": self._add["room_number"], "area_id": self._add.get("area_id"),
         }
         return self.async_create_entry(data={
             CONF_IV_INDEX: cur.get(CONF_IV_INDEX, 0),

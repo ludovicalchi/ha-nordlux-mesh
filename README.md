@@ -6,7 +6,7 @@ Intégration Home Assistant pour piloter **localement**, sans le cloud Nordlux, 
 
 - Une entité `light` par ampoule : marche/arrêt, luminosité (avec transition) et, pour les modèles à blanc réglable, teinte (température de couleur), pour les modèles « Colour », couleur et effets, avec relecture périodique de l'état réel.
 - Connexion au réseau mesh via le Bluetooth de Home Assistant : adaptateur local ou **proxy Bluetooth ESPHome** en mode actif.
-- Configuration automatique depuis le compte Nordlux (clés, ampoules et proxys), ou saisie manuelle.
+- Configuration automatique depuis le compte Nordlux (clés, ampoules et proxys), ou nouveau réseau sans compte, créé par Home Assistant.
 - Ajout d'une ampoule réinitialisée directement depuis Home Assistant, sans l'app Nordlux, et suppression avec réinitialisation à distance.
 - Mise à jour du firmware depuis Home Assistant (entité « Firmware »), y compris pour une ampoule restée bloquée en mode mise à jour.
 - Alertes dans Réparations : ampoule qui ne répond plus, aucun proxy Bluetooth disponible, ampoule bloquée en mode mise à jour.
@@ -72,9 +72,7 @@ Intégration Home Assistant pour piloter **localement**, sans le cloud Nordlux, 
 
      `power_save_mode: HIGH` est déconseillé pour un proxy : il économise peu et risque des déconnexions de Home Assistant. Le mode par défaut, `LIGHT`, suffit.
 3. **Pour la configuration depuis le compte Nordlux** (recommandée) : l'e-mail et le mot de passe du compte, c'est tout. Les ampoules doivent d'abord avoir été ajoutées dans l'app Nordlux.
-4. **Pour la saisie manuelle** : les clés du réseau mesh et les adresses des ampoules. Les outils du dépôt [nordlux-phy-ota](https://github.com/ludovicalchi/nordlux-phy-ota) les récupèrent depuis votre propre compte Nordlux :
-   - `tools/nordlux_mesh_keys.py` donne la NetKey, l'AppKey, l'IV index et l'adresse unicast de chaque ampoule ;
-   - `tools/mesh_find_node.py` retrouve l'adresse d'une ampoule par radio, par exemple si elle a été supprimée de l'app sans avoir été réinitialisée.
+4. **Pour un nouveau réseau sans compte** : rien, mais chaque ampoule doit être réinitialisée avant d'être ajoutée depuis Home Assistant.
 
 ## Installation via HACS
 
@@ -86,27 +84,29 @@ L'installation manuelle reste possible : copiez `custom_components/nordlux_mesh/
 
 ## Configuration
 
-**Paramètres → Appareils et services → Ajouter une intégration → Nordlux Smart (Bluetooth Mesh local)**, puis choisissez l'une des deux méthodes.
+**Paramètres → Appareils et services → Ajouter une intégration → Nordlux Smart (Bluetooth Mesh local)**, puis choisissez l'une des deux méthodes : depuis le compte Nordlux, ou nouveau réseau sans compte.
 
 ### Depuis le compte Nordlux
 
 1. Saisissez l'e-mail et le mot de passe du compte.
 2. L'assistant se connecte au cloud **en lecture seule**. Il récupère la NetKey, l'AppKey, l'IV index, les ampoules (nom et adresse unicast) et les nœuds proxy : le bridge d'abord, puis les ampoules.
 3. Si le compte a plusieurs maisons, choisissez-en une.
-4. Vérifiez la liste des proxys et des ampoules, modifiable, puis validez.
+4. Vérifiez la liste des proxys et des ampoules, modifiable, puis validez. Les proxys sont essayés dans l'ordre : le bridge Nordlux, en premier, s'est montré le plus fiable. Un proxy dont aucune annonce n'a été reçue depuis 30 s (débranché par exemple) passe en dernier, et chaque proxy n'a qu'un essai quand il y en a plusieurs. L'adresse source est une adresse unicast **libre**, propre à Home Assistant, différente de celle de l'app (0x2001…) et de tout autre outil.
 
 L'e-mail et le mot de passe sont **enregistrés** dans Home Assistant, non chiffrés comme les identifiants des autres intégrations. Ils resservent, sans nouvelle saisie, pour la mise à jour depuis le compte et pour la vérification quotidienne du firmware. Pour les modifier ou les oublier : Configurer → **Identifiants du compte Nordlux**. Le cloud n'est alors plus utilisé du tout. Le pilotage des ampoules, lui, ne passe jamais par le cloud.
 
-Pour dialoguer avec le cloud, l'intégration utilise les clés d'API codées en dur dans l'app Android Nordlux (v2.6.2). Ces clés sont les mêmes pour tous les utilisateurs et ne donnent accès à aucun compte sans son e-mail et son mot de passe. Si une future version de l'app en change, l'assistant cessera de fonctionner jusqu'à une mise à jour de l'intégration. La saisie manuelle restera alors possible.
+Pour dialoguer avec le cloud, l'intégration utilise les clés d'API codées en dur dans l'app Android Nordlux (v2.6.2). Ces clés sont les mêmes pour tous les utilisateurs et ne donnent accès à aucun compte sans son e-mail et son mot de passe. Si une future version de l'app en change, l'assistant cessera de fonctionner jusqu'à une mise à jour de l'intégration. Le pilotage local, lui, continuera de fonctionner.
 
 **Nouvelle ampoule ajoutée dans l'app** : dans l'intégration, ouvrez **Configurer → Mettre à jour depuis mon compte Nordlux**. Les noms déjà choisis sont conservés. Les identifiants enregistrés sont réutilisés : ils ne sont demandés que s'il n'y en a pas, ou si le compte les refuse. Décochez alors « Enregistrer les identifiants » pour qu'ils ne servent qu'une fois.
 
 ### Ajouter une ampoule sans l'app
 
-**Configurer → Ajouter une ampoule Nordlux réinitialisée (sans l'app)** :
+**Configurer → Ajouter une ampoule Nordlux réinitialisée (sans l'app)**, pour un réseau sans compte. Avec le compte Nordlux, ce choix n'apparaît pas : ajoutez l'ampoule dans l'app, puis **Configurer → Mettre à jour depuis mon compte Nordlux**.
+
+Étapes :
 
 1. Réinitialisez l'ampoule : 3 extinctions/rallumages à 2–4 s d'intervalle. Elle clignote 3 fois.
-2. L'intégration liste les ampoules Nordlux en attente de clés, vues par les adaptateurs ou proxys Bluetooth de Home Assistant. Choisissez-la et donnez-lui un nom.
+2. L'intégration liste les ampoules Nordlux en attente de clés, vues par les adaptateurs ou proxys Bluetooth de Home Assistant. Choisissez-la et donnez-lui un nom. Sur un réseau sans compte, choisissez aussi sa pièce Home Assistant.
 3. L'intégration lui envoie les clés du réseau et une adresse libre entre 0x7E00 et 0x7EFF, comme le fait l'app Nordlux. Elle attend ensuite que l'ampoule annonce sa nouvelle configuration.
 4. L'ampoule est ajoutée à la liste, et à celle des proxys.
 
@@ -126,19 +126,16 @@ La suppression fonctionne même si l'ampoule est injoignable :
 
 Dans les deux cas, l'ampoule reste dans le réseau mesh jusqu'à sa réinitialisation.
 
-Une ampoule ajoutée sans l'app **n'apparaît pas dans l'app Nordlux**. Le cloud la garde à son ancienne adresse si elle y était. N'utilisez donc pas « Mettre à jour depuis mon compte » pour elle : il proposerait cette ancienne adresse. Pour la rendre à l'app, réinitialisez-la, puis ajoutez-la normalement depuis l'app.
+Une ampoule ajoutée sans l'app **n'apparaît pas dans l'app Nordlux**. Pour la rendre à l'app, réinitialisez-la, puis ajoutez-la normalement depuis l'app.
 
-### Saisie manuelle
+### Nouveau réseau sans compte
 
-| Champ | Exemple | Remarque |
-|---|---|---|
-| NetKey / AppKey | 32 caractères hexadécimaux | issues de `nordlux_mesh_keys.py` |
-| IV index | `0` | |
-| Adresse source | `0x7F10` | adresse unicast **libre**, propre à Home Assistant, différente de celle de l'app (0x2001…) et de tout autre outil |
-| Proxys | `AA:BB:CC:DD:EE:FF, 11:22:33:44:55:66` | adresses BLE des nœuds proxy, essayées dans l'ordre. Le bridge Nordlux, en premier, s'est montré le plus fiable. Un proxy dont aucune annonce n'a été reçue depuis 30 s (débranché par exemple) passe en dernier, et chaque proxy n'a qu'un essai quand il y en a plusieurs. |
-| Ampoules | `Salon = 0x2005` | une ligne par ampoule : nom = adresse unicast |
+Pour se passer complètement de l'app et du cloud Nordlux. Home Assistant crée les clés d'un nouveau réseau mesh (NetKey et AppKey aléatoires, IV index 0). Il ne reste qu'à choisir un nom et l'adresse source. Le réseau est vide au départ : ajoutez chaque ampoule par **Configurer → Ajouter une ampoule Nordlux réinitialisée**, après l'avoir réinitialisée. Elle quitte alors l'app Nordlux et son ancien réseau.
 
-Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'y a plus d'écran pour modifier la liste à la main.
+- **Pièces** : à l'ajout, choisissez la pièce Home Assistant de l'ampoule. Chaque pièce reçoit un numéro de pièce mesh, le même pour toutes ses ampoules, à partir de 2 (0 et 1 valent toute la maison). Ce numéro est donné à l'ampoule avec ses clés, comme le fait l'app, et permet l'envoi au groupe par pièce. Une ampoule sans pièce choisie est en pièce 1, toute la maison. **Changer ensuite l'ampoule de pièce dans Home Assistant ne change pas sa pièce mesh** : pour l'instant, supprimez-la puis ajoutez-la de nouveau.
+- **Pas de mise à jour depuis le compte** : ce choix n'apparaît pas dans le menu Configurer.
+- **Firmware** : la version et le modèle viennent des annonces de l'ampoule et des flashages faits depuis Home Assistant. La recherche et le téléchargement des mises à jour passent par le cloud Nordlux : ils ne fonctionnent que si des identifiants sont saisis dans **Configurer → Identifiants du compte Nordlux**. Ce compte ne sert alors qu'au firmware.
+- **Ce qu'on perd** : l'app Nordlux et ce qu'elle configure dans les ampoules (télécommandes, capteurs, plannings, scènes). Pour rendre une ampoule à l'app, réinitialisez-la, puis ajoutez-la depuis l'app.
 
 ## Fonctionnement
 
@@ -174,7 +171,7 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
   - **Origine** :
     - « Compte Nordlux » : ampoule connue du cloud lors de la dernière lecture du compte ;
     - « Home Assistant » : ampoule ajoutée sans l'app, par Home Assistant ;
-    - « Inconnue » : saisie manuelle.
+    - « Inconnue » : ampoule ajoutée par l'ancienne saisie manuelle.
 
     Ses attributs donnent l'adresse mesh, la plage de température de couleur du modèle, et le firmware et la pièce connus à l'enregistrement.
 
@@ -192,7 +189,7 @@ Ensuite, les ampoules s'ajoutent et se suppriment comme décrit plus haut. Il n'
   - **En cas d'échec** : l'ampoule reste en mode mise à jour, éteinte. Relancez l'installation : l'intégration détecte ce mode et reprend le flashage.
   - **Réinstaller la même version** : action `update.install`, avec `version` égale à la version publiée.
 - **Commandes** : chaque commande est confirmée par la réponse de l'ampoule (Light CTL Status), qui est l'écho des valeurs envoyées et non l'état réel. Seule la lecture (Light CTL Get) donne l'état réel. Sans confirmation, elle est renvoyée jusqu'à 2 fois avec le même TID : une ampoule qui l'avait déjà reçue n'en tient pas compte. Si la lecture de l'état montre que l'ampoule répond mais n'a pas appliqué la commande, le renvoi suivant prend un nouveau TID : une ampoule a déjà ignoré trois envois du même TID, puis obéi au suivant. Ces renvois partent en `825f`, comme ceux de l'app, et l'état de l'ampoule est lu ensuite : une E27 Decorative en firmware 7 ignore le `825e` et n'obéit qu'au `825f`, sans y répondre (signalé dans l'issue #1 le 17/12/2026). Une ampoule qui n'a jamais répondu au `825e` et confirme ainsi, après un envoi individuel, reçoit ensuite le `825f` dès le premier envoi, jusqu'au prochain rechargement de l'intégration. Les commandes émises ensemble (groupe Home Assistant) sont écrites à la suite, à 50 ms d'intervalle, puis leurs réponses attendues ensemble.
-- **Envoi au groupe `0xC000`** : quand une même commande vise toutes les ampoules connues, ou toutes celles d'une même pièce du compte Nordlux (au moins deux), elle part en un seul message au groupe `0xC000`, en `825f` avec le numéro de la pièce, comme l'app. Les ampoules changent alors ensemble, y compris celles qui ignorent le `825e`. Elles ne répondent pas à un message de groupe en `825f` et ne publient pas leur nouvel état : il est lu dès la transition finie, et celles qui n'ont pas appliqué la commande reçoivent ensuite leur propre message. Au-delà de 2 s de transition, l'envoi reste ampoule par ampoule. Si une seule ampoule de la maison ou de la pièce est écartée, l'envoi reste ampoule par ampoule, car elle réagirait aussi au message de groupe. Une ampoule ajoutée sans le compte n'a pas de pièce connue : elle empêche l'envoi par pièce. Les pièces 0 et 1 (la pièce par défaut de l'app) valent toute la maison. Une couleur ou un effet part aussi au groupe, comme dans l'app : le numéro de la pièce va dans l'octet pièce du message, et la couleur y porte une durée de 2 au lieu de 4. L'état relu ne dit pas si une ampoule a raté une couleur ou un effet envoyé au groupe : elle le garde jusqu'à la commande suivante. Après un changement de pièce dans l'app, relancez **Mettre à jour depuis mon compte Nordlux**. Le journal DEBUG donne la raison quand le groupe n'est pas utilisé (« Pas d'envoi au groupe : … »). Si la raison est l'ancienne adresse d'une ampoule réinitialisée puis rajoutée, une mise à jour depuis le compte Nordlux l'efface.
+- **Envoi au groupe `0xC000`** : quand une même commande vise toutes les ampoules connues, ou toutes celles d'une même pièce du compte Nordlux (au moins deux), elle part en un seul message au groupe `0xC000`, en `825f` avec le numéro de la pièce, comme l'app. Les ampoules changent alors ensemble, y compris celles qui ignorent le `825e`. Elles ne répondent pas à un message de groupe en `825f` et ne publient pas leur nouvel état : il est lu dès la transition finie, et celles qui n'ont pas appliqué la commande reçoivent ensuite leur propre message. Au-delà de 2 s de transition, l'envoi reste ampoule par ampoule. Si une seule ampoule de la maison ou de la pièce est écartée, l'envoi reste ampoule par ampoule, car elle réagirait aussi au message de groupe. Une ampoule ajoutée depuis Home Assistant est dans la pièce choisie à l'ajout (réseau sans compte), sinon en pièce 1. Ajoutée par une version antérieure, sa pièce est inconnue : elle empêche l'envoi par pièce. Les pièces 0 et 1 (la pièce par défaut de l'app) valent toute la maison. Une couleur ou un effet part aussi au groupe, comme dans l'app : le numéro de la pièce va dans l'octet pièce du message, et la couleur y porte une durée de 2 au lieu de 4. L'état relu ne dit pas si une ampoule a raté une couleur ou un effet envoyé au groupe : elle le garde jusqu'à la commande suivante. Après un changement de pièce dans l'app, relancez **Mettre à jour depuis mon compte Nordlux**. Le journal DEBUG donne la raison quand le groupe n'est pas utilisé (« Pas d'envoi au groupe : … »). Si la raison est l'ancienne adresse d'une ampoule réinitialisée puis rajoutée, une mise à jour depuis le compte Nordlux l'efface.
   - Une seule ampoule est connectée au proxy Bluetooth. Elle relaie les messages aux autres par la radio mesh, et ce relais perd des messages : c'est la raison des renvois.
 - **Ampoule injoignable** : après 3 lectures de suite sans réponse, soit environ 6 minutes, une **alerte « … ne répond plus »** apparaît dans Paramètres → Réparations. Elle disparaît à la première réponse, à une lecture ou à une commande.
   - L'entité reste **disponible**, avec son dernier état connu, et son attribut `responding` passe à `false`. Home Assistant n'envoie en effet aucune commande à une entité « Indisponible » : les commandes seraient perdues sans message.

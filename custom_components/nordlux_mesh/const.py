@@ -11,6 +11,8 @@ CONF_DEVICES = "devices"
 CONF_META = "meta"
 # Assistant « compte Nordlux » : choix de la maison (identifiants enregistrés seulement pour le firmware).
 CONF_HOUSE = "house"
+# Réseau créé par Home Assistant, sans compte Nordlux : pièces Home Assistant, clés générées localement.
+CONF_LOCAL = "local"
 
 # Adresse source propre à Home Assistant (le script PC utilise 0x7F01) : chaque émetteur
 # doit avoir sa propre adresse, car l'anti-rejeu des nœuds suit le SEQ par adresse source.

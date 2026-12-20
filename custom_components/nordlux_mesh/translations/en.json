@@ -14,7 +14,7 @@
         "description": "How do you want to configure the mesh network?",
         "menu_options": {
           "cloud": "From my Nordlux account (keys and lights fetched automatically)",
-          "manual": "Manual entry of the keys and lights"
+          "local": "New network without a Nordlux account (keys created here, lights added from Home Assistant)"
         }
       },
       "cloud": {
@@ -42,22 +42,16 @@
           "devices": "Lights, one per line: Name = 0x2005"
         }
       },
-      "manual": {
-        "title": "Nordlux Smart mesh network",
-        "description": "Keys of the Bluetooth Mesh network (from tools/nordlux_mesh_keys.py), BLE proxies to connect to, and lights to control.",
+      "local": {
+        "title": "New Nordlux mesh network",
+        "description": "Home Assistant creates the keys of a new Bluetooth Mesh network, without the Nordlux app or account. Then add each light with Configure → Add a reset Nordlux light: reset it first. Lights of this network do not appear in the Nordlux app; to give a light back to the app, reset it.",
         "data": {
           "name": "Name",
-          "netkey": "NetKey (32 hex characters)",
-          "appkey": "AppKey (32 hex characters)",
-          "iv_index": "IV index",
-          "source_address": "Source address of Home Assistant (unused unicast, e.g. 0x7F10)",
-          "proxies": "BLE MAC addresses of mesh proxies, comma separated (bridge first)",
-          "devices": "Lights, one per line: Name = 0x2005"
+          "source_address": "Source address of Home Assistant (unused unicast, e.g. 0x7F10)"
         }
       }
     },
     "error": {
-      "invalid_key": "Expected 32 hexadecimal characters.",
       "invalid_source": "Expected a unicast address between 0x0001 and 0x7FFF.",
       "invalid_proxies": "Expected MAC addresses like AA:BB:CC:DD:EE:FF, comma separated.",
       "invalid_devices": "Expected one line per light: Name = 0x2005 (unique unicast addresses).",
@@ -105,7 +99,8 @@
         "description": "Reset the light first (switch it off and on 3 times: it blinks). Lights waiting for keys are searched through the Bluetooth adapters and proxies of Home Assistant. The light receives the keys of this mesh network and an address in 0x7E00–0x7EFF; it will not appear in the Nordlux app.",
         "data": {
           "mac": "Light",
-          "name": "Name"
+          "name": "Name",
+          "area": "Area (lights of the same area react to the same group messages)"
         }
       },
       "account": {

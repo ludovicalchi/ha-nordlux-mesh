@@ -530,7 +530,8 @@ class NordluxMeshHub:
         return units
 
     def rooms(self) -> dict[int, int | None]:
-        """N° de pièce de chaque ampoule venant du compte (roomCode), lu à l'ajout ou à la mise à jour."""
+        """N° de pièce de chaque ampoule : du compte (roomCode), lu à l'ajout ou à la mise à jour, ou donné à
+        l'ajout depuis Home Assistant (1 sans pièce choisie)."""
         out: dict[int, int | None] = {}
         for key, meta in (entry_value(self.entry, CONF_META, {}) or {}).items():
             try:

@@ -80,6 +80,14 @@ def nx_config_messages(cur_addr_raw: bytes, netkey: bytes, appkey: bytes, new_ad
     )]
 
 
+def area_room(meta: dict[str, dict], area_id: str) -> int:
+    """N° de pièce mesh d'une pièce Home Assistant : celui de ses ampoules déjà ajoutées, sinon le plus petit
+    libre à partir de 2 (0 et 1 valent toute la maison)."""
+    used = {m.get("room_number"): m.get("area_id") for m in meta.values()}
+    return next((n for n, a in used.items() if a == area_id and n), None) or \
+        next(n for n in range(2, 256) if n not in used)
+
+
 def next_free_address(used: set[int]) -> int:
     for a in ADD_RANGE:
         if a not in used:
