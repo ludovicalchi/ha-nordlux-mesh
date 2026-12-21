@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
@@ -17,12 +19,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later
-from homeassistant.helpers.storage import Store
+from homeassistant.helpers.storage import STORAGE_DIR, Store
 
 from .const import (
     BATCH_WINDOW_S, COMMAND_RETRIES, CONF_APPKEY, CONF_KEEP_OPEN, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY,
     CONF_PROXIES, CONF_SRC, DOMAIN, GROUP_MAX_TRANSITION_S, GROUP_SETTLE_S, IDLE_DISCONNECT_S, PROXY_FRESH_S, READ_RETRIES,
-    SEQ_BLOCK, STORAGE_VERSION,
+    SEQ_BLOCK, SEQ_MAX, STORAGE_VERSION,
 )
 from .mesh import (
     NX_TEMP_ON, OP_CTL_GET, OP_CTL_SET, OP_CTL_STATUS, OP_NX_RGB, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink,
@@ -251,6 +253,23 @@ def group_payloads(commands: list[_Command], members: set[int],
     return longest, room
 
 
+def _highest_seq_hwm(folder: str, src: int, iv: int) -> int:
+    """Plus grande borne SEQ de l'adresse source `src` enregistrée dans `folder` par une entrée nordlux_mesh,
+    même supprimée. Un fichier sans borne par adresse (ancien format, ou fork ljndk/nordlux-mesh, même nom
+    de fichier, issue #3) ne dit pas son adresse : sa borne vaut pour toutes. Un fichier dont l'IV index est
+    plus ancien que `iv` est ignoré ; sans IV index, il compte."""
+    best = 1
+    for path in Path(folder).glob(f"{DOMAIN}.*.seq"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))["data"]
+            if int(data.get("iv_index", iv)) < iv:
+                continue
+            best = max(best, int(data["seq"].get(str(src), 1) if "seq" in data else data["seq_hwm"]))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return best
+
+
 class NordluxMeshHub:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
@@ -258,6 +277,12 @@ class NordluxMeshHub:
         self._store: Store[dict[str, int]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.seq")
         self._seq = 1
         self._hwm = 1
+        self._hwm_by_src: dict[str, int] = {}  # borne SEQ de chaque adresse source déjà utilisée par l'entrée
+        # IV index sous lequel courent les compteurs, et s'il est sûr (enregistré) : un SEQ ne repart de 0 qu'avec
+        # un IV plus récent que tous ceux déjà utilisés.
+        self._iv_base = 0
+        self._iv_known = False
+        self._new_iv: int | None = None  # IV annoncé par la balise, appliqué avant la commande suivante
         self._lock = asyncio.Lock()
         self._idle_unsub: Callable[[], None] | None = None
         self.proxies: list[str] = [m.strip().upper() for m in entry_value(entry, CONF_PROXIES, "").split(",") if m.strip()]
@@ -277,20 +302,29 @@ class NordluxMeshHub:
         self._unack: set[int] = set()  # ampoules qui n'obéissent qu'au 825f (E27 Decorative fw 7, issue #1)
 
     async def async_setup(self) -> None:
+        src = int(entry_value(self.entry, CONF_SRC))
         data = await self._store.async_load() or {}
-        # On repart de la borne haute enregistrée : les SEQ réservés mais non utilisés sont perdus,
-        # jamais réutilisés.
-        self._seq = self._hwm = int(data.get("seq_hwm", 1))
+        self._hwm_by_src = data.get("seq") or ({str(src): data["seq_hwm"]} if "seq_hwm" in data else {})
+        self._iv_known = "iv_index" in data
+        self._iv_base = max(int(entry_value(self.entry, CONF_IV_INDEX, 0)), int(data.get("iv_index", 0)))
+        # Les ampoules suivent le SEQ par adresse source et rejettent tout SEQ plus bas (anti-rejeu) : on reprend
+        # au plus grand compteur de cette adresse, y compris celui d'une installation précédente. On repart de la
+        # borne haute : les SEQ réservés mais non utilisés sont perdus, jamais réutilisés.
+        self._seq = self._hwm = await self.hass.async_add_executor_job(
+            _highest_seq_hwm, self.hass.config.path(STORAGE_DIR), src, self._iv_base)
+        if self._hwm > self._hwm_by_src.get(str(src), 1):
+            _LOGGER.info("SEQ de 0x%04X repris à %d, borne d'une installation précédente", src, self._hwm)
         self.net = MeshNetwork(
             bytes.fromhex(entry_value(self.entry, CONF_NETKEY)),
             bytes.fromhex(entry_value(self.entry, CONF_APPKEY)),
-            int(entry_value(self.entry, CONF_IV_INDEX, 0)),
-            int(entry_value(self.entry, CONF_SRC)),
+            self._iv_base,
+            src,
             self._alloc_seq,
         )
         # Le filtre du proxy laisse aussi passer ce qui est adressé au groupe de la maison : les ampoules
         # qui publient leur statut après un message de groupe l'envoient à 0xC000, pas à notre adresse.
         self.link = ProxyLink(self.net, self._connect, extra_filter=[HOUSE_GROUP])
+        self.link.on_iv = self._on_iv
         _LOGGER.debug("Hub Nordlux prêt : src 0x%04X, SEQ %d, proxys %s", self.net.src, self._seq, self.proxies)
 
     def _alloc_seq(self) -> int:
@@ -301,10 +335,38 @@ class NordluxMeshHub:
         self._seq += 1
         return s
 
+    def _on_iv(self, iv: int) -> None:
+        self._new_iv = iv
+
+    def _apply_iv(self, iv: int) -> None:
+        """IV index annoncé par la balise réseau. Plus récent que tous ceux déjà utilisés, il permet de repartir
+        de SEQ 0, comme l'app : les ampoules suivent l'anti-rejeu par IV index. Sans IV enregistré (première
+        version qui l'enregistre, ou nouvelle entrée), une installation précédente a pu émettre sous cet IV :
+        le SEQ continue."""
+        assert self.net is not None
+        if iv > self._iv_base:
+            if self._iv_known:
+                _LOGGER.info("IV index %d : SEQ remis à 0", iv)
+                self._seq = self._hwm = 0
+                self._hwm_by_src = {}
+            self._iv_base, self._iv_known = iv, True
+        _LOGGER.info("IV index mis à jour par la balise réseau : %s -> %s", self.net.iv, iv)
+        self.net.iv = iv
+
     async def _reserve_seq(self, needed: int = 8) -> None:
+        assert self.net is not None
+        if self._new_iv is not None:
+            self._apply_iv(self._new_iv)
+            self._new_iv = None
         if self._seq + needed >= self._hwm:
-            self._hwm = self._seq + needed + SEQ_BLOCK
-            await self._store.async_save({"seq_hwm": self._hwm})
+            if self._seq + needed > SEQ_MAX + 1:
+                raise HomeAssistantError(
+                    f"Compteur SEQ épuisé pour l'adresse source 0x{self.net.src:04X} : choisissez une autre adresse "
+                    "source libre dans les options de l'intégration")
+            self._hwm = min(self._seq + needed + SEQ_BLOCK, SEQ_MAX + 1)
+            self._hwm_by_src[str(self.net.src)] = self._hwm
+            # seq_hwm : borne de l'adresse en cours, lue par une version antérieure en cas de retour en arrière.
+            await self._store.async_save({"seq": self._hwm_by_src, "seq_hwm": self._hwm, "iv_index": self._iv_base})
 
     async def _connect(self):
         errors = []
