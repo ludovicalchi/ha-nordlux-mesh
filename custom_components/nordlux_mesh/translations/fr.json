@@ -114,9 +114,10 @@
       },
       "link": {
         "title": "Connexion au proxy Bluetooth",
-        "description": "Par défaut, la connexion au proxy est fermée après 30 s sans commande. La première commande suivante attend une nouvelle connexion, environ 2 s.\n\nGardée ouverte, les commandes partent tout de suite. La connexion occupe alors en permanence une des connexions du proxy (3 par défaut sur un proxy ESPHome), et l'ampoule par laquelle elle passe peut ne plus accepter celle du téléphone, qui passe alors par une autre ampoule.",
+        "description": "Par défaut, la connexion au proxy est fermée après 30 s sans commande. La première commande suivante attend une nouvelle connexion, environ 2 s.\n\nGardée ouverte, les commandes partent tout de suite. La connexion occupe alors en permanence une des connexions du proxy (3 par défaut sur un proxy ESPHome), et l'ampoule par laquelle elle passe peut ne plus accepter celle du téléphone, qui passe alors par une autre ampoule.\n\nLes proxys sont les nœuds Nordlux auxquels Home Assistant se connecte, essayés dans cet ordre ; un proxy non entendu depuis 30 s passe en dernier. Mettez en premier celui que votre adaptateur ou proxy Bluetooth reçoit le mieux. Laissez vide pour garder l'ordre actuel.",
         "data": {
-          "keep_open": "Garder la connexion ouverte"
+          "keep_open": "Garder la connexion ouverte",
+          "proxies": "Proxys mesh (adresses MAC BLE, séparées par des virgules, dans l'ordre)"
         }
       }
     },

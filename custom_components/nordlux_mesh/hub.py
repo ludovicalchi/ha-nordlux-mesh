@@ -133,29 +133,35 @@ def mac_of_unicast(hass: HomeAssistant, entry: ConfigEntry, unicast: int) -> str
     return found["mac"] if found else next(iter(macs), None)
 
 
-async def async_remove_light(hass: HomeAssistant, entry: ConfigEntry, unicast: int,
+async def async_remove_light(hass: HomeAssistant, entry: ConfigEntry, unicasts: list[int],
                              reset: bool) -> tuple[dict[str, Any], str | None]:
-    """Réinitialise l'ampoule (si demandé, au mieux) et renvoie (nouvelles options sans elle, erreur de réinitialisation).
+    """Réinitialise l'ampoule (si demandé, au mieux) à chacune de ses adresses et renvoie (nouvelles options
+    sans elles, erreur de réinitialisation).
 
     La suppression n'est jamais bloquée : si aucun proxy n'est joignable, l'erreur est renvoyée à l'appelant."""
-    mac = mac_of_unicast(hass, entry, unicast)
+    macs = {mac_of_unicast(hass, entry, u) for u in unicasts}
     reset_error: str | None = None
     if reset:
+        async def _reset(link: ProxyLink) -> None:
+            for u in unicasts:
+                await link.nx_reset(u)
         try:
-            await entry.runtime_data.run(lambda link: link.nx_reset(unicast))
+            await entry.runtime_data.run(_reset, needed=2 * len(unicasts))
         except Exception as err:  # noqa: BLE001
             reset_error = str(err)
     devices = parse_devices(entry_value(entry, CONF_DEVICES, ""))
     proxies = [m.strip() for m in entry_value(entry, CONF_PROXIES, "").split(",") if m.strip()]
     # Une ampoule réinitialisée reste un proxy, mais d'un autre réseau : on la retire des proxys.
-    if mac and mac in proxies and len(proxies) > 1:
-        proxies.remove(mac)
+    for mac in macs:
+        if mac and mac in proxies and len(proxies) > 1:
+            proxies.remove(mac)
     meta = dict(entry_value(entry, CONF_META, {}) or {})
-    meta.pop(f"0x{unicast:04X}", None)
+    for u in unicasts:
+        meta.pop(f"0x{u:04X}", None)
     return {
         CONF_IV_INDEX: entry_value(entry, CONF_IV_INDEX, 0),
         CONF_PROXIES: ", ".join(proxies),
-        CONF_DEVICES: "\n".join(f"{n} = 0x{u:04X}" for n, u in devices if u != unicast),
+        CONF_DEVICES: "\n".join(f"{n} = 0x{u:04X}" for n, u in devices if u not in unicasts),
         CONF_META: meta,
     }, reset_error
 

@@ -28,6 +28,9 @@ OP_CTL_GET = b"\x82\x5d"
 OP_CTL_SET = b"\x82\x5e"
 OP_CTL_SET_UNACK = b"\x82\x5f"
 OP_CTL_STATUS = b"\x82\x60"
+OP_LIGHTNESS_GET = b"\x82\x4b"
+OP_LIGHTNESS_SET_UNACK = b"\x82\x4d"
+OP_LIGHTNESS_STATUS = b"\x82\x4e"
 
 NX_TEMP_ON = 10000
 NX_TEMP_OFF = 15000
@@ -512,6 +515,17 @@ class ProxyLink:
         for _ in range(repeat):
             await self.send(dst, NX_RESET_ACCESS)
             await asyncio.sleep(0.3)
+
+    async def nx_set_room(self, dst: int, room: int) -> bool:
+        """Range l'ampoule dans la pièce `room`, comme l'app (addDeviceToRoom) : Light Lightness Set sans réponse,
+        luminosité 101, n° de pièce dans l'octet delay. Le Light Lightness Get rend ensuite pièce × 256."""
+        access = OP_LIGHTNESS_SET_UNACK + (101).to_bytes(2, "little") + bytes([self.next_tid(), 0, room])
+        for _ in range(2):
+            await self.send(dst, access)
+            r = await self.send(dst, OP_LIGHTNESS_GET, OP_LIGHTNESS_STATUS)
+            if r is not None and len(r) >= 2 and int.from_bytes(r[:2], "little") == room << 8:
+                return True
+        return False
 
     async def ctl_get(self, dst: int) -> bytes | None:
         """Lecture (sans effet sur la lumière) : utile pour vérifier la liaison."""

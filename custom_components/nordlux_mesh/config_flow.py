@@ -376,13 +376,24 @@ class NordluxMeshOptionsFlow(OptionsFlow):
     # --- Connexion au proxy : fermée après IDLE_DISCONNECT_S, ou gardée ouverte. Enregistrée dans les données de
     # l'entrée, comme les identifiants : les options (liste des ampoules) sont réécrites en entier ailleurs.
     async def async_step_link(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        current = self._current().get(CONF_PROXIES, "")
         if user_input is not None:
-            self.hass.config_entries.async_update_entry(
-                self.config_entry, data={**self.config_entry.data, CONF_KEEP_OPEN: user_input[CONF_KEEP_OPEN]})
-            return self.async_create_entry(data=dict(self.config_entry.options))
+            options = dict(self.config_entry.options)
+            try:
+                # Champ vidé : ordre inchangé (un réseau sans compte n'a aucun proxy avant sa première ampoule).
+                if (text := user_input.get(CONF_PROXIES, "")).strip():
+                    options[CONF_PROXIES] = _norm_proxies(text)
+            except ValueError:
+                errors[CONF_PROXIES] = "invalid_proxies"
+            else:
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, data={**self.config_entry.data, CONF_KEEP_OPEN: user_input[CONF_KEEP_OPEN]})
+                return self.async_create_entry(data=options)
         return self.async_show_form(step_id="link", data_schema=vol.Schema({
             vol.Required(CONF_KEEP_OPEN, default=self.config_entry.data.get(CONF_KEEP_OPEN, False)): bool,
-        }))
+            vol.Optional(CONF_PROXIES, default=current): str,
+        }), errors=errors)
 
     # --- Ajout d'une ampoule réinitialisée, sans l'app
     async def async_step_add_light(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
