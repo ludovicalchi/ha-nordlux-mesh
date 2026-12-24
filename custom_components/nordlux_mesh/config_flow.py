@@ -123,7 +123,7 @@ async def _async_add_bridge(hass: HomeAssistant, entry: ConfigEntry, mac: str) -
         await asyncio.sleep(2)  # le nœud redémarre sa pile mesh après le provisioning
         for how, action in (("direct", direct), ("par le réseau", lambda link: link.bridge_config(addr, devkey))):
             try:
-                if configured := await hub.run(action, needed=2):
+                if configured := await hub.run(action, needed=4):
                     break
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("Configuration du bridge 0x%04X (%s) : %s", addr, how, err)
@@ -632,7 +632,7 @@ class NordluxMeshOptionsFlow(OptionsFlow):
             ok = False
             try:
                 ok = await self.config_entry.runtime_data.run(
-                    lambda link: link.node_reset(int(key, 16), bytes.fromhex(bridge["devkey"])), needed=2)
+                    lambda link: link.node_reset(int(key, 16), bytes.fromhex(bridge["devkey"])), needed=4)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("Réinitialisation du bridge %s : %s", key, err)
             if ok or user_input.get(CONF_FORCE):

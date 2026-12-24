@@ -152,6 +152,7 @@ class MeshNetwork:
         self.appkey = appkey
         self.aid = k4(appkey)
         self.devkeys: dict[int, bytes] = {}  # adresse -> clé du nœud, pour lire ses réponses de configuration
+        self.seg_rx: tuple[int, int] | None = None  # (source, SeqZero) du dernier message segmenté lu, à acquitter
         self.iv = iv_index
         self.src = src
         self._seq_alloc = seq_alloc
@@ -181,6 +182,11 @@ class MeshNetwork:
         if len(upper) > 15:
             raise ValueError("message trop long pour un PDU non segmenté")
         return b"\x00" + self._net(0, ttl, dst, bytes([0x00 if devkey else 0x40 | self.aid]) + upper, seq)
+
+    def seg_ack_pdu(self, dst: int, seqzero: int) -> bytes:
+        """Segment Acknowledgment (contrôle 0x00) d'un message d'un seul segment : le nœud cesse de le répéter."""
+        return b"\x00" + self._net(1, 5, dst, b"\x00" + (seqzero << 2).to_bytes(2, "big") + (1).to_bytes(4, "big"),
+                                   self._seq_alloc())
 
     def proxy_cfg_pdu(self, payload: bytes) -> bytes:
         return b"\x02" + self._net(1, 0, 0x0000, payload, self._seq_alloc(), proxy=True)
@@ -222,6 +228,20 @@ class MeshNetwork:
         if ctl:
             return ("control", src, dst, tr)
         if tr[0] & 0x80:
+            # Réponse de configuration du bridge (pile Silicon Labs) : message segmenté d'un seul segment, clé du nœud.
+            h = int.from_bytes(tr[1:4], "big") if len(tr) > 8 else 0
+            if tr[0] == 0x80 and src in self.devkeys and h & 0x3FF == 0:
+                szmic, seqzero, seq = h >> 23, (h >> 10) & 0x1FFF, int.from_bytes(seq3, "big")
+                seq_auth = (seq & ~0x1FFF) | seqzero
+                if seq_auth > seq:
+                    seq_auth -= 0x2000
+                dnonce = bytes([0x02, szmic << 7]) + seq_auth.to_bytes(3, "big") + hdr[4:6] + plain[:2] + iv4
+                try:
+                    data = AESCCM(self.devkeys[src], tag_length=8 if szmic else 4).decrypt(dnonce, tr[4:], None)
+                except Exception:  # noqa: BLE001
+                    return ("bad-devkey", src, dst, tr)
+                self.seg_rx = (src, seqzero)
+                return ("access", src, dst, data)
             return ("segmented", src, dst, tr)
         if not (tr[0] & 0x40) and tr[0] == 0x00 and src in self.devkeys:
             dnonce = b"\x02\x00" + seq3 + hdr[4:6] + plain[:2] + iv4
@@ -410,6 +430,9 @@ class ProxyLink:
                 break
             r = self._handle(raw)
             if r and r[0] == "access" and r[1] == dst and r[3][: len(expect)] == expect:
+                if self.net.seg_rx and self.net.seg_rx[0] == dst:
+                    await self._write(self.net.seg_ack_pdu(dst, self.net.seg_rx[1]))
+                    self.net.seg_rx = None
                 return r[3][len(expect):]
             if r and r[0] not in ("beacon", "proxycfg"):
                 hdr = self.net.header(raw)
