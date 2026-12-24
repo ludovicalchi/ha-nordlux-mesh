@@ -30,7 +30,7 @@ from .const import (
 )
 from .entity import registry_mac
 from .hub import merge_meta, parse_devices
-from .mesh import PROV_IN, PROV_SERVICE, k3, provision
+from .mesh import PROV_IN, PROV_SERVICE, ProxyLink, k3, provision
 from .nxadd import NX_COMPANY, NX_WRITE, area_room, model_info, next_free_address, nx_config_messages, parse_nx_mfr
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,13 +70,15 @@ def _used_addresses(cur: Mapping[str, Any]) -> set[int]:
 
 
 async def _async_add_bridge(hass: HomeAssistant, entry: ConfigEntry, mac: str) -> dict[str, Any]:
-    """Provisionne le bridge réinitialisé dans le réseau, puis active son proxy GATT et son relais par le
-    réseau mesh. Renvoie ses informations (adresse, éléments, clé du nœud, configuration confirmée)."""
+    """Provisionne le bridge réinitialisé dans le réseau, puis active son proxy GATT et son relais, par une
+    connexion directe, sinon par le réseau mesh. Renvoie ses informations (adresse, éléments, clé du nœud, configuration confirmée)."""
     hub = getattr(entry, "runtime_data", None)
     device = bluetooth.async_ble_device_from_address(hass, mac, connectable=True)
     if hub is None or device is None:
         raise NxAddError("intégration non chargée" if hub is None else "aucun proxy Bluetooth connectable ne voit le bridge")
-    used = _used_addresses({**entry.data, **entry.options})
+    # Bridge déjà enregistré puis réinitialisé : il reprend son adresse.
+    others = {a: b for a, b in (entry.data.get(CONF_BRIDGES) or {}).items() if b["mac"] != mac}
+    used = _used_addresses({**entry.data, **entry.options, CONF_BRIDGES: others})
     for attempt in (1, 2):
         try:
             client = await establish_connection(BleakClientWithServiceCache, device, f"nordlux-bridge {mac}",
@@ -91,6 +93,7 @@ async def _async_add_bridge(hass: HomeAssistant, entry: ConfigEntry, mac: str) -
                 continue
             devkey, elements, addr = await provision(client, bytes.fromhex(entry.data[CONF_NETKEY]), hub.net.iv,
                                                      lambda n: next_free_address(used, n))
+            await client.clear_cache()  # table GATT changée : Mesh Proxy à la place du service de provisioning
             break
         except NxAddError:
             raise
@@ -102,14 +105,29 @@ async def _async_add_bridge(hass: HomeAssistant, entry: ConfigEntry, mac: str) -
             except Exception:  # noqa: BLE001
                 pass
     _LOGGER.info("Bridge %s provisionné : adresse 0x%04X, %d élément(s)", mac, addr, elements)
+
+    async def direct(_link: ProxyLink) -> bool:
+        # Comme l'app : connexion proxy au bridge lui-même, sans dépendre du relais des ampoules.
+        async def connect():
+            return await establish_connection(BleakClientWithServiceCache, device, f"nordlux-bridge {mac}",
+                                              max_attempts=3, use_services_cache=False)
+        link = ProxyLink(hub.net, connect)
+        try:
+            return await link.bridge_config(addr, devkey)
+        finally:
+            await link.close(clear_cache=True)
+
     configured = False
     for _ in range(3):
         await asyncio.sleep(2)  # le nœud redémarre sa pile mesh après le provisioning
-        try:
-            if configured := await hub.run(lambda link: link.bridge_config(addr, devkey), needed=2):
-                break
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Configuration du bridge 0x%04X : %s", addr, err)
+        for how, action in (("direct", direct), ("par le réseau", lambda link: link.bridge_config(addr, devkey))):
+            try:
+                if configured := await hub.run(action, needed=2):
+                    break
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Configuration du bridge 0x%04X (%s) : %s", addr, how, err)
+        if configured:
+            break
     return {"addr": addr, "elements": elements, "devkey": devkey.hex(), "configured": configured}
 
 
@@ -590,7 +608,7 @@ class NordluxMeshOptionsFlow(OptionsFlow):
 
     async def async_step_add_bridge_done(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         r, mac, data = self._add_task.result(), self._add["mac"], self.config_entry.data
-        bridges = {**(data.get(CONF_BRIDGES) or {}),
+        bridges = {**{a: b for a, b in (data.get(CONF_BRIDGES) or {}).items() if b["mac"] != mac},
                    f"0x{r['addr']:04X}": {"mac": mac, "elements": r["elements"], "devkey": r["devkey"]}}
         if not r["configured"]:
             _LOGGER.warning("Bridge %s (0x%04X) provisionné, mais proxy GATT et relais non confirmés", mac, r["addr"])
