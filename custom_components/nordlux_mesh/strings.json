@@ -114,10 +114,10 @@
       },
       "link": {
         "title": "Connection to the Bluetooth proxy",
-        "description": "By default, the connection to the proxy is closed after 30 s without commands. The first command after that waits for a new connection, about 2 s.\n\nKept open, commands go out at once. The connection then permanently uses one of the proxy's connections (an ESPHome proxy has 3 by default), and the light it goes through may no longer accept a connection from the phone, which then uses another light.\n\nThe proxies are the Nordlux nodes Home Assistant connects to, tried in this order; one not heard for 30 s is tried last. Put first the one best received by your Bluetooth adapter or proxy. Leave empty to keep the current order.",
+        "description": "By default, the connection to the proxy is closed after 30 s without commands. The first command after that waits for a new connection, about 2 s.\n\nKept open, commands go out at once. The connection then permanently uses one of the proxy's connections (an ESPHome proxy has 3 by default), and the light it goes through may no longer accept a connection from the phone, which then uses another light.\n\nThe proxies are the Nordlux lights Home Assistant connects to, tried in this order; one not heard for 30 s is tried last. Drag the lights to put first the one best received by your Bluetooth adapter or proxy. Nodes without a light (Nordlux bridge) always stay first: {fixed}.",
         "data": {
           "keep_open": "Keep the connection open",
-          "proxies": "Mesh proxies (BLE MAC addresses, comma separated, in order)"
+          "proxies": "Mesh proxies, in order"
         }
       }
     },
@@ -130,7 +130,8 @@
       "no_lights": "No light with a mesh address was found on this account.",
       "house_not_found": "This account has no home using the mesh network of this integration.",
       "no_reset_lights": "No reset Nordlux light found. Reset it, keep it near a Bluetooth proxy, then submit again to search.",
-      "light_gone": "This light is no longer visible: submit again to search."
+      "light_gone": "This light is no longer visible: submit again to search.",
+      "no_proxies": "Choose at least one light: the Nordlux nodes without a light are not enough."
     },
     "progress": {
       "adding_light": "Sending the network keys to « {name} » (address {address}) and waiting for its confirmation. This can take up to a minute."

@@ -114,10 +114,10 @@
       },
       "link": {
         "title": "Connexion au proxy Bluetooth",
-        "description": "Par défaut, la connexion au proxy est fermée après 30 s sans commande. La première commande suivante attend une nouvelle connexion, environ 2 s.\n\nGardée ouverte, les commandes partent tout de suite. La connexion occupe alors en permanence une des connexions du proxy (3 par défaut sur un proxy ESPHome), et l'ampoule par laquelle elle passe peut ne plus accepter celle du téléphone, qui passe alors par une autre ampoule.\n\nLes proxys sont les nœuds Nordlux auxquels Home Assistant se connecte, essayés dans cet ordre ; un proxy non entendu depuis 30 s passe en dernier. Mettez en premier celui que votre adaptateur ou proxy Bluetooth reçoit le mieux. Laissez vide pour garder l'ordre actuel.",
+        "description": "Par défaut, la connexion au proxy est fermée après 30 s sans commande. La première commande suivante attend une nouvelle connexion, environ 2 s.\n\nGardée ouverte, les commandes partent tout de suite. La connexion occupe alors en permanence une des connexions du proxy (3 par défaut sur un proxy ESPHome), et l'ampoule par laquelle elle passe peut ne plus accepter celle du téléphone, qui passe alors par une autre ampoule.\n\nLes proxys sont les ampoules Nordlux auxquelles Home Assistant se connecte, essayées dans cet ordre ; une ampoule non entendue depuis 30 s passe en dernier. Glissez les ampoules pour mettre en premier celle que votre adaptateur ou proxy Bluetooth reçoit le mieux. Les nœuds sans ampoule (bridge Nordlux) restent toujours en tête : {fixed}.",
         "data": {
           "keep_open": "Garder la connexion ouverte",
-          "proxies": "Proxys mesh (adresses MAC BLE, séparées par des virgules, dans l'ordre)"
+          "proxies": "Proxys mesh, dans l'ordre"
         }
       }
     },
@@ -130,7 +130,8 @@
       "no_lights": "Aucune ampoule avec une adresse mesh sur ce compte.",
       "house_not_found": "Aucune maison de ce compte n'utilise le réseau mesh de cette intégration.",
       "no_reset_lights": "Aucune ampoule Nordlux réinitialisée trouvée. Réinitialisez-la, gardez-la près d'un proxy Bluetooth, puis validez pour relancer la recherche.",
-      "light_gone": "Cette ampoule n'est plus visible : validez pour relancer la recherche."
+      "light_gone": "Cette ampoule n'est plus visible : validez pour relancer la recherche.",
+      "no_proxies": "Choisissez au moins une ampoule : les nœuds Nordlux sans ampoule ne suffisent pas."
     },
     "progress": {
       "adding_light": "Envoi des clés du réseau à « {name} » (adresse {address}), puis attente de sa confirmation. Cela peut prendre jusqu'à une minute."

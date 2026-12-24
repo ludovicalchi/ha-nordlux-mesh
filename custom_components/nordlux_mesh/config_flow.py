@@ -14,13 +14,13 @@ from bleak_retry_connector import BleakClientWithServiceCache, establish_connect
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.const import CONF_EMAIL, CONF_NAME, CONF_PASSWORD
+from homeassistant.const import CONF_EMAIL, CONF_NAME, CONF_PASSWORD, MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers.selector import (
-    AreaSelector, SelectOptionDict, SelectSelector, SelectSelectorConfig, TextSelector, TextSelectorConfig, TextSelectorType,
+    AreaSelector, EntitySelector, EntitySelectorConfig, SelectOptionDict, SelectSelector, SelectSelectorConfig, TextSelector, TextSelectorConfig, TextSelectorType,
 )
 
 from .cloud import CloudAuthError, CloudError, CloudHouse, NordluxCloud
@@ -28,6 +28,7 @@ from .const import (
     CONF_APPKEY, CONF_DEVICES, CONF_HOUSE, CONF_KEEP_OPEN, CONF_IV_INDEX, CONF_LOCAL, CONF_META, CONF_NETKEY, CONF_PROXIES, CONF_SRC,
     DEFAULT_SRC, DOMAIN,
 )
+from .entity import registry_mac
 from .hub import merge_meta, parse_devices
 from .mesh import k3
 from .nxadd import NX_COMPANY, NX_WRITE, area_room, model_info, next_free_address, nx_config_messages, parse_nx_mfr
@@ -111,6 +112,22 @@ _MAC = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 _MULTILINE = TextSelector(TextSelectorConfig(multiline=True))
 _PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 _EMAIL = TextSelector(TextSelectorConfig(type=TextSelectorType.EMAIL, autocomplete="username"))
+
+
+# Glisser-déposer des entités choisies : Home Assistant 2025.8 et suivants.
+_REORDER = {"reorder": True} if (MAJOR_VERSION, MINOR_VERSION) >= (2025, 8) else {}
+
+
+def _proxy_entities(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, str]:
+    """Adresse Bluetooth -> entité lumière, pour les ampoules de l'entrée dont l'adresse est connue."""
+    entities = er.async_get(hass)
+    out: dict[str, str] = {}
+    for device in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id):
+        light = next((e.entity_id for e in er.async_entries_for_device(entities, device.id) if e.domain == "light"),
+                     None)
+        if (mac := registry_mac(device)) and light:
+            out[mac.upper()] = light
+    return out
 
 
 def _norm_proxies(text: str) -> str:
@@ -377,23 +394,27 @@ class NordluxMeshOptionsFlow(OptionsFlow):
     # l'entrée, comme les identifiants : les options (liste des ampoules) sont réécrites en entier ailleurs.
     async def async_step_link(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
-        current = self._current().get(CONF_PROXIES, "")
+        proxies = [m.strip().upper() for m in self._current().get(CONF_PROXIES, "").split(",") if m.strip()]
+        by_mac = _proxy_entities(self.hass, self.config_entry)
+        # Nœuds sans entité lumière (bridge Nordlux, ampoule à l'adresse inconnue) : gardés en tête.
+        fixed = [m for m in proxies if m not in by_mac]
         if user_input is not None:
             options = dict(self.config_entry.options)
-            try:
-                # Champ vidé : ordre inchangé (un réseau sans compte n'a aucun proxy avant sa première ampoule).
-                if (text := user_input.get(CONF_PROXIES, "")).strip():
-                    options[CONF_PROXIES] = _norm_proxies(text)
-            except ValueError:
-                errors[CONF_PROXIES] = "invalid_proxies"
-            else:
+            mac_of = {entity: mac for mac, entity in by_mac.items()}
+            order = fixed + [mac_of[e] for e in user_input.get(CONF_PROXIES) or [] if e in mac_of]
+            if order:
+                options[CONF_PROXIES] = ", ".join(dict.fromkeys(order))
+            elif proxies:
+                errors[CONF_PROXIES] = "no_proxies"
+            if not errors:
                 self.hass.config_entries.async_update_entry(
                     self.config_entry, data={**self.config_entry.data, CONF_KEEP_OPEN: user_input[CONF_KEEP_OPEN]})
                 return self.async_create_entry(data=options)
         return self.async_show_form(step_id="link", data_schema=vol.Schema({
             vol.Required(CONF_KEEP_OPEN, default=self.config_entry.data.get(CONF_KEEP_OPEN, False)): bool,
-            vol.Optional(CONF_PROXIES, default=current): str,
-        }), errors=errors)
+            vol.Optional(CONF_PROXIES, default=[by_mac[m] for m in proxies if m in by_mac]): EntitySelector(
+                EntitySelectorConfig(include_entities=list(by_mac.values()), multiple=True, **_REORDER)),
+        }), errors=errors, description_placeholders={"fixed": ", ".join(fixed) or "—"})
 
     # --- Ajout d'une ampoule réinitialisée, sans l'app
     async def async_step_add_light(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
