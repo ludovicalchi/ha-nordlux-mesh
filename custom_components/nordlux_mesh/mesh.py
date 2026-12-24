@@ -228,7 +228,7 @@ class MeshNetwork:
             try:
                 return ("access", src, dst, AESCCM(self.devkeys[src], tag_length=4).decrypt(dnonce, tr[1:], None))
             except Exception:  # noqa: BLE001
-                return None
+                return ("bad-devkey", src, dst, tr)
         if not (tr[0] & 0x40) or (tr[0] & 0x3F) != self.aid:
             return ("other-key", src, dst, tr)
         anonce = b"\x01\x00" + seq3 + hdr[4:6] + plain[:2] + iv4
@@ -411,6 +411,10 @@ class ProxyLink:
             r = self._handle(raw)
             if r and r[0] == "access" and r[1] == dst and r[3][: len(expect)] == expect:
                 return r[3][len(expect):]
+            if r and r[0] not in ("beacon", "proxycfg"):
+                hdr = self.net.header(raw)
+                _LOGGER.debug("RX ignoré pendant l'attente de 0x%04X : %s 0x%04X -> 0x%04X TTL %s %s", dst, r[0],
+                              r[1], r[2], hdr and hdr[0], r[3].hex())
         return None
 
     async def send_many(self, items: list[tuple[int, bytes]], expect: bytes, want: dict[int, int],
@@ -481,7 +485,7 @@ class ProxyLink:
                 except asyncio.TimeoutError:
                     break
                 r = self._handle(raw)
-                if not r or r[0] not in ("access", "segmented", "other-key", "control"):
+                if not r or r[0] not in ("access", "segmented", "other-key", "bad-devkey", "control"):
                     continue
                 kind, src, dst, data = r
                 entry = {"t": round(time.monotonic() - start, 2), "kind": kind,
