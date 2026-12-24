@@ -107,7 +107,7 @@
       },
       "add_bridge": {
         "title": "Add a reset Nordlux bridge",
-        "description": "Reset the bridge first (button held until it blinks). Home Assistant gives it the keys of this mesh network with standard Bluetooth Mesh provisioning, then enables its GATT proxy and its relay: it repeats the messages of the lights and becomes the first mesh proxy. Its Wi-Fi and the Nordlux cloud are not configured.",
+        "description": "The bridge must be out of any mesh network: deleted in the Nordlux app, or removed here (its button does not remove its mesh keys). Home Assistant gives it the keys of this mesh network with standard Bluetooth Mesh provisioning, then enables its GATT proxy and its relay: it repeats the messages of the lights and becomes the first mesh proxy. Its Wi-Fi and the Nordlux cloud are not configured.",
         "data": {
           "mac": "Bridge"
         }

@@ -17,6 +17,7 @@ Intégration Home Assistant pour piloter **localement**, sans le cloud Nordlux, 
 - la couleur et les effets des modèles « Colour » ;
 - l'ajout initial depuis le compte, déroulé de bout en bout ;
 - la suppression quand aucun proxy n'est joignable ;
+- le bridge ajouté à un réseau sans compte, comme répéteur vers une ampoule hors de portée des autres ;
 - un compte à plusieurs maisons.
 
 ## Prérequis
@@ -136,6 +137,24 @@ Pour se passer complètement de l'app et du cloud Nordlux. Home Assistant crée 
 - **Pas de mise à jour depuis le compte** : ce choix n'apparaît pas dans le menu Configurer.
 - **Firmware** : la version et le modèle viennent des annonces de l'ampoule et des flashages faits depuis Home Assistant. La recherche et le téléchargement des mises à jour passent par le cloud Nordlux : ils ne fonctionnent que si des identifiants sont saisis dans **Configurer → Identifiants du compte Nordlux**. Ce compte ne sert alors qu'au firmware.
 - **Ce qu'on perd** : l'app Nordlux et ce qu'elle configure dans les ampoules (télécommandes, capteurs, plannings, scènes). Pour rendre une ampoule à l'app, réinitialisez-la, puis ajoutez-la depuis l'app.
+
+### Bridge Nordlux sur un réseau sans compte
+
+Le bridge Nordlux peut rejoindre un réseau sans compte, comme **proxy et répéteur** : il relaie les messages des ampoules, et Home Assistant se connecte d'abord à lui. Son Wi-Fi et le cloud Nordlux ne sont pas configurés.
+
+**Configurer → Ajouter un bridge Nordlux réinitialisé (proxy et répéteur)** :
+
+1. Le bridge doit être hors de tout réseau mesh, c'est-à-dire en attente de provisioning. Un bridge de l'app se supprime d'abord dans l'app. Le bouton du bridge ne suffit pas : il ne lui a pas retiré ses clés mesh.
+2. L'intégration liste les nœuds en attente de provisioning vus par les adaptateurs ou proxys Bluetooth de Home Assistant. Home Assistant garde les services annoncés auparavant par un appareil : un bridge déjà dans un réseau peut donc y figurer, et l'ajout échoue alors avec « service de provisioning introuvable ».
+3. Le bridge reçoit la NetKey, l'IV index et une adresse libre entre 0x7E00 et 0x7EFF, par le **provisioning Bluetooth Mesh standard** (PB-GATT, sans OOB), comme le fait l'app.
+4. L'intégration se connecte ensuite au bridge lui-même, comme l'app, pour activer son proxy GATT et son relais (5 retransmissions espacées de 20 ms), avec la clé du nœud. Elle passe par le réseau mesh si cette connexion échoue. Si le bridge ne confirme pas, il est quand même ajouté, et le journal le signale.
+5. Le bridge passe en tête des proxys. Il reste devant les ampoules dans **Connexion au proxy Bluetooth**.
+
+Un bridge retiré puis ajouté de nouveau reprend son adresse.
+
+**Configurer → Retirer un bridge Nordlux** envoie au bridge la réinitialisation standard Config Node Reset, comme la suppression dans l'app. Le bridge quitte le réseau et attend de nouveau un provisioning, après environ 20 s. Il est ensuite retiré des proxys. S'il ne confirme pas, rien n'est retiré, sauf si « Le retirer même s'il ne répond pas » est coché : il garde alors les clés du réseau.
+
+Le bridge répond aux messages de configuration par un message segmenté d'un seul segment : l'intégration le déchiffre et l'acquitte.
 
 ## Fonctionnement
 
