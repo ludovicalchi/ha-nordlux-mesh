@@ -33,6 +33,7 @@ PROV_OUT = "00002adc-0000-1000-8000-00805f9b34fb"
 OP_CFG_GATT_PROXY_SET, OP_CFG_GATT_PROXY_STATUS = b"\x80\x13", b"\x80\x14"
 OP_CFG_RELAY_SET, OP_CFG_RELAY_STATUS = b"\x80\x27", b"\x80\x28"
 BRIDGE_RELAY_RETRANSMIT = (1 << 3) | 5
+OP_CFG_NODE_RESET, OP_CFG_NODE_RESET_STATUS = b"\x80\x49", b"\x80\x4a"
 
 OP_CTL_GET = b"\x82\x5d"
 OP_CTL_SET = b"\x82\x5e"
@@ -545,6 +546,14 @@ class ProxyLink:
                                 devkey=devkey)
         _LOGGER.debug("Bridge 0x%04X : proxy GATT %s, relais %s", dst, proxy and proxy.hex(), relay and relay.hex())
         return proxy == b"\x01" and relay is not None and relay[:1] == b"\x01"
+
+    async def node_reset(self, dst: int, devkey: bytes) -> bool:
+        """Config Node Reset (suppression d'un nœud dans l'app, factoryResetDevice) : le nœud quitte le réseau et
+        redevient « non provisionné ». Vrai s'il confirme."""
+        for _ in range(2):
+            if await self.send(dst, OP_CFG_NODE_RESET, OP_CFG_NODE_RESET_STATUS, devkey=devkey) is not None:
+                return True
+        return False
 
     async def nx_set_room(self, dst: int, room: int) -> bool:
         """Range l'ampoule dans la pièce `room`, comme l'app (addDeviceToRoom) : Light Lightness Set sans réponse,

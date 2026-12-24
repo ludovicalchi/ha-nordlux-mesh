@@ -72,6 +72,7 @@
         "menu_options": {
           "add_light": "Add a reset Nordlux light (without the app)",
           "add_bridge": "Add a reset Nordlux bridge (proxy and repeater)",
+          "remove_bridge": "Remove a Nordlux bridge",
           "cloud": "Update from my Nordlux account (new lights)",
           "account": "Nordlux account credentials",
           "link": "Connection to the Bluetooth proxy"
@@ -111,6 +112,14 @@
           "mac": "Bridge"
         }
       },
+      "remove_bridge": {
+        "title": "Remove a Nordlux bridge",
+        "description": "The bridge receives the standard reset command (Config Node Reset): it leaves this mesh network and waits for provisioning again. It is then removed from the bridges and the mesh proxies.",
+        "data": {
+          "mac": "Bridge",
+          "force": "Remove it even if it does not answer (it then keeps the keys of this network)"
+        }
+      },
       "account": {
         "title": "Nordlux account credentials",
         "description": "Credentials saved: {state}\n\nThe email and password of the Nordlux account are used, read-only:\n- to update the list of lights from the account, without entering them again;\n- to check for firmware updates once a day, then installed from each light's « Firmware » entity.\n\nThey are stored in Home Assistant (unencrypted, like other integration credentials). Controlling the lights does not depend on them.",
@@ -140,7 +149,8 @@
       "no_reset_lights": "No reset Nordlux light found. Reset it, keep it near a Bluetooth proxy, then submit again to search.",
       "light_gone": "This light is no longer visible: submit again to search.",
       "no_proxies": "Choose at least one light: the Nordlux nodes without a light are not enough.",
-      "no_bridges": "No mesh node waiting for provisioning found. Reset the bridge, keep it near a Bluetooth proxy, then submit to search again."
+      "no_bridges": "No mesh node waiting for provisioning found. Reset the bridge, keep it near a Bluetooth proxy, then submit to search again.",
+      "bridge_no_reply": "The bridge did not confirm the reset. Keep it powered and near a light, then try again, or tick « Remove it even if it does not answer »."
     },
     "progress": {
       "adding_light": "Sending the network keys to « {name} » (address {address}) and waiting for its confirmation. This can take up to a minute.",

@@ -38,6 +38,7 @@ CONF_MAC = "mac"
 CONF_AREA = "area"
 CONF_FORGET = "forget"
 CONF_SAVE = "save_credentials"
+CONF_FORCE = "force"
 VERIFY_TIMEOUT_S = 45
 
 
@@ -428,8 +429,8 @@ class NordluxMeshOptionsFlow(OptionsFlow):
         # ou installation depuis le compte antérieure à la 0.12.0 : les deux.
         hidden = "cloud" if data.get(CONF_LOCAL) else "add_light" if CONF_META in data else None
         return self.async_show_menu(step_id="init", menu_options=[
-            o for o in ("add_light", "add_bridge", "cloud", "account", "link")
-            if o != hidden and (o != "add_bridge" or data.get(CONF_LOCAL))])
+            o for o in ("add_light", "add_bridge", "remove_bridge", "cloud", "account", "link")
+            if o != hidden and (o != "add_bridge" or data.get(CONF_LOCAL)) and (o != "remove_bridge" or data.get(CONF_BRIDGES))])
 
     # --- Identifiants du compte Nordlux, communs à la mise à jour depuis le compte et à la vérification du firmware
     async def async_step_account(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -619,6 +620,34 @@ class NordluxMeshOptionsFlow(OptionsFlow):
 
     async def async_step_add_bridge_failed(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_abort(reason="bridge_failed", description_placeholders={"error": self._add_error})
+
+    # --- Retrait d'un bridge : Config Node Reset, puis retrait des bridges et des proxys
+    async def async_step_remove_bridge(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        data = self.config_entry.data
+        bridges = data.get(CONF_BRIDGES) or {}
+        errors: dict[str, str] = {}
+        if user_input is not None and user_input.get(CONF_MAC) in bridges:
+            key = user_input[CONF_MAC]
+            bridge = bridges[key]
+            ok = False
+            try:
+                ok = await self.config_entry.runtime_data.run(
+                    lambda link: link.node_reset(int(key, 16), bytes.fromhex(bridge["devkey"])), needed=2)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Réinitialisation du bridge %s : %s", key, err)
+            if ok or user_input.get(CONF_FORCE):
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, data={**data, CONF_BRIDGES: {a: b for a, b in bridges.items() if a != key}})
+                proxies = [m.strip() for m in self._current().get(CONF_PROXIES, "").split(",") if m.strip()]
+                if bridge["mac"] in proxies and len(proxies) > 1:
+                    proxies.remove(bridge["mac"])
+                return self.async_create_entry(data={**self.config_entry.options, CONF_PROXIES: ", ".join(proxies)})
+            errors["base"] = "bridge_no_reply"
+        options = [SelectOptionDict(value=a, label=f"{a} · {b['mac']}") for a, b in sorted(bridges.items())]
+        return self.async_show_form(step_id="remove_bridge", errors=errors, data_schema=vol.Schema({
+            vol.Required(CONF_MAC, default=options[0]["value"]): SelectSelector(SelectSelectorConfig(options=options)),
+            vol.Optional(CONF_FORCE, default=False): bool,
+        }))
 
     def _current(self) -> dict[str, Any]:
         return {**self.config_entry.data, **self.config_entry.options}

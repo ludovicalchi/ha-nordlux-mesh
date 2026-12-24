@@ -72,6 +72,7 @@
         "menu_options": {
           "add_light": "Ajouter une ampoule Nordlux réinitialisée (sans l'app)",
           "add_bridge": "Ajouter un bridge Nordlux réinitialisé (proxy et répéteur)",
+          "remove_bridge": "Retirer un bridge Nordlux",
           "cloud": "Mettre à jour depuis mon compte Nordlux (nouvelles ampoules)",
           "account": "Identifiants du compte Nordlux",
           "link": "Connexion au proxy Bluetooth"
@@ -111,6 +112,14 @@
           "mac": "Bridge"
         }
       },
+      "remove_bridge": {
+        "title": "Retirer un bridge Nordlux",
+        "description": "Le bridge reçoit la commande standard de réinitialisation (Config Node Reset) : il quitte ce réseau mesh et attend de nouveau un provisioning. Il est ensuite retiré des bridges et des proxys mesh.",
+        "data": {
+          "mac": "Bridge",
+          "force": "Le retirer même s'il ne répond pas (il garde alors les clés de ce réseau)"
+        }
+      },
       "account": {
         "title": "Identifiants du compte Nordlux",
         "description": "Identifiants enregistrés : {state}\n\nL'e-mail et le mot de passe du compte Nordlux servent, en lecture seule :\n- à la mise à jour de la liste des ampoules depuis le compte, sans nouvelle saisie ;\n- à la vérification quotidienne des mises à jour du firmware, installées ensuite depuis l'entité « Firmware » de chaque ampoule.\n\nIls sont enregistrés dans Home Assistant (non chiffrés, comme les identifiants des autres intégrations). Le pilotage des ampoules n'en dépend pas.",
@@ -140,7 +149,8 @@
       "no_reset_lights": "Aucune ampoule Nordlux réinitialisée trouvée. Réinitialisez-la, gardez-la près d'un proxy Bluetooth, puis validez pour relancer la recherche.",
       "light_gone": "Cette ampoule n'est plus visible : validez pour relancer la recherche.",
       "no_proxies": "Choisissez au moins une ampoule : les nœuds Nordlux sans ampoule ne suffisent pas.",
-      "no_bridges": "Aucun nœud mesh en attente de provisioning trouvé. Réinitialisez le bridge, gardez-le près d'un proxy Bluetooth, puis validez pour relancer la recherche."
+      "no_bridges": "Aucun nœud mesh en attente de provisioning trouvé. Réinitialisez le bridge, gardez-le près d'un proxy Bluetooth, puis validez pour relancer la recherche.",
+      "bridge_no_reply": "Le bridge n'a pas confirmé la réinitialisation. Gardez-le alimenté et près d'une ampoule, puis réessayez, ou cochez « Le retirer même s'il ne répond pas »."
     },
     "progress": {
       "adding_light": "Envoi des clés du réseau à « {name} » (adresse {address}), puis attente de sa confirmation. Cela peut prendre jusqu'à une minute.",
