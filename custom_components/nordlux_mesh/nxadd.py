@@ -88,8 +88,9 @@ def area_room(meta: dict[str, dict], area_id: str) -> int:
         next(n for n in range(2, 256) if n not in used)
 
 
-def next_free_address(used: set[int]) -> int:
+def next_free_address(used: set[int], count: int = 1) -> int:
+    """Première adresse libre de ADD_RANGE suivie de `count` - 1 adresses libres (un nœud à plusieurs éléments)."""
     for a in ADD_RANGE:
-        if a not in used:
+        if all(x not in used and x in ADD_RANGE for x in range(a, a + count)):
             return a
     raise ValueError("plus d'adresse libre dans 0x7E00–0x7EFF")

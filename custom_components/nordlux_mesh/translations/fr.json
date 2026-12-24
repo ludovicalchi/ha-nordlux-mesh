@@ -71,6 +71,7 @@
         "title": "Réseau mesh Nordlux Smart",
         "menu_options": {
           "add_light": "Ajouter une ampoule Nordlux réinitialisée (sans l'app)",
+          "add_bridge": "Ajouter un bridge Nordlux réinitialisé (proxy et répéteur)",
           "cloud": "Mettre à jour depuis mon compte Nordlux (nouvelles ampoules)",
           "account": "Identifiants du compte Nordlux",
           "link": "Connexion au proxy Bluetooth"
@@ -103,6 +104,13 @@
           "area": "Pièce (les ampoules d'une même pièce réagissent aux mêmes messages de groupe)"
         }
       },
+      "add_bridge": {
+        "title": "Ajouter un bridge Nordlux réinitialisé",
+        "description": "Réinitialisez d'abord le bridge (bouton maintenu jusqu'au clignotement). Home Assistant lui donne les clés de ce réseau mesh par le provisioning Bluetooth Mesh standard, puis active son proxy GATT et son relais : il répète les messages des ampoules et devient le premier proxy mesh. Son Wi-Fi et le cloud Nordlux ne sont pas configurés.",
+        "data": {
+          "mac": "Bridge"
+        }
+      },
       "account": {
         "title": "Identifiants du compte Nordlux",
         "description": "Identifiants enregistrés : {state}\n\nL'e-mail et le mot de passe du compte Nordlux servent, en lecture seule :\n- à la mise à jour de la liste des ampoules depuis le compte, sans nouvelle saisie ;\n- à la vérification quotidienne des mises à jour du firmware, installées ensuite depuis l'entité « Firmware » de chaque ampoule.\n\nIls sont enregistrés dans Home Assistant (non chiffrés, comme les identifiants des autres intégrations). Le pilotage des ampoules n'en dépend pas.",
@@ -131,14 +139,17 @@
       "house_not_found": "Aucune maison de ce compte n'utilise le réseau mesh de cette intégration.",
       "no_reset_lights": "Aucune ampoule Nordlux réinitialisée trouvée. Réinitialisez-la, gardez-la près d'un proxy Bluetooth, puis validez pour relancer la recherche.",
       "light_gone": "Cette ampoule n'est plus visible : validez pour relancer la recherche.",
-      "no_proxies": "Choisissez au moins une ampoule : les nœuds Nordlux sans ampoule ne suffisent pas."
+      "no_proxies": "Choisissez au moins une ampoule : les nœuds Nordlux sans ampoule ne suffisent pas.",
+      "no_bridges": "Aucun nœud mesh en attente de provisioning trouvé. Réinitialisez le bridge, gardez-le près d'un proxy Bluetooth, puis validez pour relancer la recherche."
     },
     "progress": {
-      "adding_light": "Envoi des clés du réseau à « {name} » (adresse {address}), puis attente de sa confirmation. Cela peut prendre jusqu'à une minute."
+      "adding_light": "Envoi des clés du réseau à « {name} » (adresse {address}), puis attente de sa confirmation. Cela peut prendre jusqu'à une minute.",
+      "adding_bridge": "Provisioning du bridge {mac}, puis activation de son proxy et de son relais. Cela peut prendre jusqu'à une minute."
     },
     "abort": {
       "add_failed": "L'ampoule n'a pas pu être ajoutée : {error}",
-      "no_free_address": "Plus d'adresse libre dans 0x7E00–0x7EFF."
+      "no_free_address": "Plus d'adresse libre dans 0x7E00–0x7EFF.",
+      "bridge_failed": "Le bridge n'a pas pu être ajouté : {error}"
     }
   },
   "issues": {

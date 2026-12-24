@@ -71,6 +71,7 @@
         "title": "Nordlux Smart mesh network",
         "menu_options": {
           "add_light": "Add a reset Nordlux light (without the app)",
+          "add_bridge": "Add a reset Nordlux bridge (proxy and repeater)",
           "cloud": "Update from my Nordlux account (new lights)",
           "account": "Nordlux account credentials",
           "link": "Connection to the Bluetooth proxy"
@@ -103,6 +104,13 @@
           "area": "Area (lights of the same area react to the same group messages)"
         }
       },
+      "add_bridge": {
+        "title": "Add a reset Nordlux bridge",
+        "description": "Reset the bridge first (button held until it blinks). Home Assistant gives it the keys of this mesh network with standard Bluetooth Mesh provisioning, then enables its GATT proxy and its relay: it repeats the messages of the lights and becomes the first mesh proxy. Its Wi-Fi and the Nordlux cloud are not configured.",
+        "data": {
+          "mac": "Bridge"
+        }
+      },
       "account": {
         "title": "Nordlux account credentials",
         "description": "Credentials saved: {state}\n\nThe email and password of the Nordlux account are used, read-only:\n- to update the list of lights from the account, without entering them again;\n- to check for firmware updates once a day, then installed from each light's « Firmware » entity.\n\nThey are stored in Home Assistant (unencrypted, like other integration credentials). Controlling the lights does not depend on them.",
@@ -131,14 +139,17 @@
       "house_not_found": "This account has no home using the mesh network of this integration.",
       "no_reset_lights": "No reset Nordlux light found. Reset it, keep it near a Bluetooth proxy, then submit again to search.",
       "light_gone": "This light is no longer visible: submit again to search.",
-      "no_proxies": "Choose at least one light: the Nordlux nodes without a light are not enough."
+      "no_proxies": "Choose at least one light: the Nordlux nodes without a light are not enough.",
+      "no_bridges": "No mesh node waiting for provisioning found. Reset the bridge, keep it near a Bluetooth proxy, then submit to search again."
     },
     "progress": {
-      "adding_light": "Sending the network keys to « {name} » (address {address}) and waiting for its confirmation. This can take up to a minute."
+      "adding_light": "Sending the network keys to « {name} » (address {address}) and waiting for its confirmation. This can take up to a minute.",
+      "adding_bridge": "Provisioning of the bridge {mac}, then enabling its proxy and relay. This can take up to a minute."
     },
     "abort": {
       "add_failed": "The light could not be added: {error}",
-      "no_free_address": "No free address left in 0x7E00–0x7EFF."
+      "no_free_address": "No free address left in 0x7E00–0x7EFF.",
+      "bridge_failed": "The bridge could not be added: {error}"
     }
   },
   "issues": {

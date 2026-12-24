@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from collections.abc import Awaitable, Callable
 
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 from cryptography.hazmat.primitives.cmac import CMAC
@@ -23,6 +25,14 @@ _LOGGER = logging.getLogger(__name__)
 PROXY_SERVICE = "00001828-0000-1000-8000-00805f9b34fb"
 PROXY_IN = "00002add-0000-1000-8000-00805f9b34fb"
 PROXY_OUT = "00002ade-0000-1000-8000-00805f9b34fb"
+PROV_SERVICE = "00001827-0000-1000-8000-00805f9b34fb"
+PROV_IN = "00002adb-0000-1000-8000-00805f9b34fb"
+PROV_OUT = "00002adc-0000-1000-8000-00805f9b34fb"
+# Messages de configuration (clé du nœud) envoyés par l'app au bridge (ConfigurationGatewayOperation2) : proxy GATT
+# et relais activés, relais à 5 retransmissions espacées de 20 ms.
+OP_CFG_GATT_PROXY_SET, OP_CFG_GATT_PROXY_STATUS = b"\x80\x13", b"\x80\x14"
+OP_CFG_RELAY_SET, OP_CFG_RELAY_STATUS = b"\x80\x27", b"\x80\x28"
+BRIDGE_RELAY_RETRANSMIT = (1 << 3) | 5
 
 OP_CTL_GET = b"\x82\x5d"
 OP_CTL_SET = b"\x82\x5e"
@@ -140,6 +150,7 @@ class MeshNetwork:
         self.beacon_key = k1(netkey, s1(b"nkbk"), b"id128\x01")
         self.appkey = appkey
         self.aid = k4(appkey)
+        self.devkeys: dict[int, bytes] = {}  # adresse -> clé du nœud, pour lire ses réponses de configuration
         self.iv = iv_index
         self.src = src
         self._seq_alloc = seq_alloc
@@ -160,14 +171,15 @@ class MeshNetwork:
         pecb = aes_ecb(self.pk, b"\x00" * 5 + iv4 + enc[:7])
         return bytes([((self.iv & 1) << 7) | self.nid]) + _xor(bytes([ctl_ttl]) + seq3 + src2, pecb[:6]) + enc
 
-    def access_pdu(self, dst: int, access: bytes, ttl: int = 5) -> bytes:
+    def access_pdu(self, dst: int, access: bytes, ttl: int = 5, devkey: bytes | None = None) -> bytes:
+        """Message d'accès chiffré avec l'AppKey, ou avec la clé du nœud `devkey` (configuration)."""
         seq = self._seq_alloc()
-        nonce = (b"\x01\x00" + seq.to_bytes(3, "big") + self.src.to_bytes(2, "big")
+        nonce = ((b"\x02" if devkey else b"\x01") + b"\x00" + seq.to_bytes(3, "big") + self.src.to_bytes(2, "big")
                  + dst.to_bytes(2, "big") + self.iv.to_bytes(4, "big"))
-        upper = AESCCM(self.appkey, tag_length=4).encrypt(nonce, access, None)
+        upper = AESCCM(devkey or self.appkey, tag_length=4).encrypt(nonce, access, None)
         if len(upper) > 15:
             raise ValueError("message trop long pour un PDU non segmenté")
-        return b"\x00" + self._net(0, ttl, dst, bytes([0x40 | self.aid]) + upper, seq)
+        return b"\x00" + self._net(0, ttl, dst, bytes([0x00 if devkey else 0x40 | self.aid]) + upper, seq)
 
     def proxy_cfg_pdu(self, payload: bytes) -> bytes:
         return b"\x02" + self._net(1, 0, 0x0000, payload, self._seq_alloc(), proxy=True)
@@ -210,6 +222,12 @@ class MeshNetwork:
             return ("control", src, dst, tr)
         if tr[0] & 0x80:
             return ("segmented", src, dst, tr)
+        if not (tr[0] & 0x40) and tr[0] == 0x00 and src in self.devkeys:
+            dnonce = b"\x02\x00" + seq3 + hdr[4:6] + plain[:2] + iv4
+            try:
+                return ("access", src, dst, AESCCM(self.devkeys[src], tag_length=4).decrypt(dnonce, tr[1:], None))
+            except Exception:  # noqa: BLE001
+                return None
         if not (tr[0] & 0x40) or (tr[0] & 0x3F) != self.aid:
             return ("other-key", src, dst, tr)
         anonce = b"\x01\x00" + seq3 + hdr[4:6] + plain[:2] + iv4
@@ -372,12 +390,15 @@ class ProxyLink:
                 return
         _LOGGER.debug("Filtre du proxy non confirmé après %.1f s", timeout)
 
-    async def send(self, dst: int, access: bytes, expect: bytes | None = None, timeout: float = 3.0) -> bytes | None:
+    async def send(self, dst: int, access: bytes, expect: bytes | None = None, timeout: float = 3.0,
+                   devkey: bytes | None = None) -> bytes | None:
         """Envoie un message d'accès ; si `expect` (opcode de statut) est donné, attend la réponse."""
         await self.open()
         self._discard_pending()
         _LOGGER.debug("TX 0x%04X %s", dst, access.hex())
-        await self._write(self.net.access_pdu(dst, access))
+        if devkey:
+            self.net.devkeys[dst] = devkey
+        await self._write(self.net.access_pdu(dst, access, devkey=devkey))
         if expect is None:
             return None
         end = time.monotonic() + timeout
@@ -516,6 +537,15 @@ class ProxyLink:
             await self.send(dst, NX_RESET_ACCESS)
             await asyncio.sleep(0.3)
 
+    async def bridge_config(self, dst: int, devkey: bytes) -> bool:
+        """Active le proxy GATT et le relais d'un nœud provisionné (bridge), comme l'app ; vrai si les deux
+        sont confirmés."""
+        proxy = await self.send(dst, OP_CFG_GATT_PROXY_SET + b"\x01", OP_CFG_GATT_PROXY_STATUS, devkey=devkey)
+        relay = await self.send(dst, OP_CFG_RELAY_SET + bytes([1, BRIDGE_RELAY_RETRANSMIT]), OP_CFG_RELAY_STATUS,
+                                devkey=devkey)
+        _LOGGER.debug("Bridge 0x%04X : proxy GATT %s, relais %s", dst, proxy and proxy.hex(), relay and relay.hex())
+        return proxy == b"\x01" and relay is not None and relay[:1] == b"\x01"
+
     async def nx_set_room(self, dst: int, room: int) -> bool:
         """Range l'ampoule dans la pièce `room`, comme l'app (addDeviceToRoom) : Light Lightness Set sans réponse,
         luminosité 101, n° de pièce dans l'octet delay. Le Light Lightness Get rend ensuite pièce × 256."""
@@ -540,3 +570,87 @@ class ProxyLink:
         if r is None or len(r) < 4:
             return None
         return int.from_bytes(r[0:2], "little")
+
+
+# --- Provisioning Bluetooth Mesh standard (PB-GATT, sans OOB), pour le bridge Nordlux réinitialisé
+class ProvisionError(Exception):
+    pass
+
+
+def _sar_split(data: bytes, chunk: int) -> list[bytes]:
+    """PDU de provisioning (type proxy 0x03) découpé en écritures GATT de `chunk` octets."""
+    if len(data) + 1 <= chunk:
+        return [b"\x03" + data]
+    parts = [data[i:i + chunk - 1] for i in range(0, len(data), chunk - 1)]
+    return [bytes([(0x40 if i == 0 else 0xC0 if i == len(parts) - 1 else 0x80) | 0x03]) + p
+            for i, p in enumerate(parts)]
+
+
+async def provision(client, netkey: bytes, iv_index: int, alloc: Callable[[int], int],
+                    timeout: float = 20.0) -> tuple[bytes, int, int]:
+    """Provisionne le nœud connecté (service 0x1827) : NetKey, IV index et adresse donnée par `alloc(nombre
+    d'éléments)`. Renvoie (clé du nœud, nombre d'éléments, adresse). Méthode de la norme Mesh (§5.4), reprise de tools/mesh_provision.py."""
+    queue: asyncio.Queue[bytes] = asyncio.Queue()
+    buf = bytearray()
+
+    def on_notify(_h, data) -> None:
+        nonlocal buf
+        data = bytes(data)
+        sar = data[0] >> 6
+        if sar in (0, 1):
+            buf = bytearray()
+        buf += data[1:]
+        if sar in (0, 3):
+            queue.put_nowait(bytes(buf))
+
+    chunk = max(20, min(getattr(client, "mtu_size", 23) - 3, 64))
+
+    async def tx(pdu: bytes) -> None:
+        for part in _sar_split(pdu, chunk):
+            await client.write_gatt_char(PROV_IN, part, response=False)
+            await asyncio.sleep(0.02)
+
+    async def rx(ptype: int, wait: float = timeout) -> bytes:
+        try:
+            pdu = await asyncio.wait_for(queue.get(), wait)
+        except asyncio.TimeoutError:
+            raise ProvisionError(f"pas de réponse (PDU {ptype:#04x} attendu)") from None
+        if pdu[:1] == b"\x09":
+            raise ProvisionError(f"provisioning refusé, code {pdu[1] if len(pdu) > 1 else '?'}")
+        if pdu[:1] != bytes([ptype]):
+            raise ProvisionError(f"PDU {pdu[:1].hex()} reçu, {ptype:#04x} attendu")
+        return pdu[1:]
+
+    await client.start_notify(PROV_OUT, on_notify)
+    invite = b"\x05"
+    await tx(b"\x00" + invite)
+    caps = await rx(0x01)
+    if len(caps) < 11 or not int.from_bytes(caps[1:3], "big") & 1:
+        raise ProvisionError("capacités inattendues : " + caps.hex())
+    n_el = caps[0]
+    addr = alloc(n_el)
+    start = bytes(5)  # FIPS P-256, pas de clé publique OOB, pas d'authentification
+    await tx(b"\x02" + start)
+    priv = ec.generate_private_key(ec.SECP256R1())
+    nums = priv.public_key().public_numbers()
+    pub = nums.x.to_bytes(32, "big") + nums.y.to_bytes(32, "big")
+    await tx(b"\x03" + pub)
+    dev_pub = await rx(0x03)
+    if len(dev_pub) != 64:
+        raise ProvisionError("clé publique du nœud invalide")
+    secret = priv.exchange(ec.ECDH(), ec.EllipticCurvePublicNumbers(
+        int.from_bytes(dev_pub[:32], "big"), int.from_bytes(dev_pub[32:], "big"), ec.SECP256R1()).public_key())
+    conf_salt = s1(invite + caps + start + pub + dev_pub)
+    conf_key = k1(secret, conf_salt, b"prck")
+    rand_p = os.urandom(16)
+    await tx(b"\x05" + _cmac(conf_key, rand_p + bytes(16)))
+    conf_d = await rx(0x05)
+    await tx(b"\x06" + rand_p)
+    rand_d = await rx(0x06)
+    if _cmac(conf_key, rand_d + bytes(16)) != conf_d:
+        raise ProvisionError("confirmation du nœud incorrecte")
+    salt = s1(conf_salt + rand_p + rand_d)
+    data = netkey + b"\x00\x00" + b"\x00" + iv_index.to_bytes(4, "big") + addr.to_bytes(2, "big")
+    await tx(b"\x07" + AESCCM(k1(secret, salt, b"prsk"), tag_length=8).encrypt(k1(secret, salt, b"prsn")[-13:], data, None))
+    await rx(0x08, 30)
+    return k1(secret, salt, b"prdk"), n_el, addr

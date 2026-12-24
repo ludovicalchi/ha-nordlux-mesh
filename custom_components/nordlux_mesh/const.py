@@ -13,6 +13,8 @@ CONF_META = "meta"
 CONF_HOUSE = "house"
 # Réseau créé par Home Assistant, sans compte Nordlux : pièces Home Assistant, clés générées localement.
 CONF_LOCAL = "local"
+# Bridges Nordlux provisionnés par Home Assistant (données de l'entrée) : « 0xNNNN » -> mac, éléments, clé du nœud.
+CONF_BRIDGES = "bridges"
 
 # Adresse source propre à Home Assistant (le script PC utilise 0x7F01) : chaque émetteur
 # doit avoir sa propre adresse, car l'anti-rejeu des nœuds suit le SEQ par adresse source.
