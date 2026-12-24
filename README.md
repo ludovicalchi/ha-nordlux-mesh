@@ -145,12 +145,12 @@ Le bridge Nordlux peut rejoindre un réseau sans compte, comme **proxy et répé
 **Configurer → Ajouter un bridge Nordlux réinitialisé (proxy et répéteur)** :
 
 1. Le bridge doit être hors de tout réseau mesh, c'est-à-dire en attente de provisioning. Un bridge de l'app se supprime d'abord dans l'app. Le bouton du bridge ne suffit pas : il ne lui a pas retiré ses clés mesh.
-2. L'intégration liste les nœuds en attente de provisioning vus par les adaptateurs ou proxys Bluetooth de Home Assistant. Home Assistant garde les services annoncés auparavant par un appareil : un bridge déjà dans un réseau peut donc y figurer, et l'ajout échoue alors avec « service de provisioning introuvable ».
+2. L'intégration liste les nœuds en attente de provisioning vus par les adaptateurs ou proxys Bluetooth de Home Assistant. Choisissez le bridge et donnez-lui un nom : il l'identifie ensuite dans **Retirer un bridge Nordlux** et dans l'ordre des proxys. Les bridges déjà ajoutés ne sont pas proposés. Home Assistant garde les services annoncés auparavant par un appareil : un bridge déjà dans un réseau peut donc y figurer, et l'ajout échoue alors avec « service de provisioning introuvable ».
 3. Le bridge reçoit la NetKey, l'IV index et une adresse libre entre 0x7E00 et 0x7EFF, par le **provisioning Bluetooth Mesh standard** (PB-GATT, sans OOB), comme le fait l'app.
 4. L'intégration se connecte ensuite au bridge lui-même, comme l'app, pour activer son proxy GATT et son relais (5 retransmissions espacées de 20 ms), avec la clé du nœud. Elle passe par le réseau mesh si cette connexion échoue. Si le bridge ne confirme pas, il est quand même ajouté, et le journal le signale.
 5. Le bridge passe en tête des proxys. Il reste devant les ampoules dans **Connexion au proxy Bluetooth**.
 
-Un bridge retiré puis ajouté de nouveau reprend son adresse.
+Pour ajouter de nouveau un bridge déjà ajouté, retirez-le d'abord.
 
 **Configurer → Retirer un bridge Nordlux** envoie au bridge la réinitialisation standard Config Node Reset, comme la suppression dans l'app. Le bridge quitte le réseau et attend de nouveau un provisioning, après environ 20 s. Il est ensuite retiré des proxys. S'il ne confirme pas, rien n'est retiré, sauf si « Le retirer même s'il ne répond pas » est coché : il garde alors les clés du réseau.
 

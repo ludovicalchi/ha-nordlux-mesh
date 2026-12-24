@@ -109,7 +109,8 @@
         "title": "Ajouter un bridge Nordlux réinitialisé",
         "description": "Le bridge doit être hors de tout réseau mesh : supprimé dans l'app Nordlux, ou retiré d'ici (son bouton ne lui retire pas ses clés mesh). Home Assistant lui donne les clés de ce réseau mesh par le provisioning Bluetooth Mesh standard, puis active son proxy GATT et son relais : il répète les messages des ampoules et devient le premier proxy mesh. Son Wi-Fi et le cloud Nordlux ne sont pas configurés.",
         "data": {
-          "mac": "Bridge"
+          "mac": "Bridge",
+          "name": "Nom"
         }
       },
       "remove_bridge": {

@@ -77,9 +77,7 @@ async def _async_add_bridge(hass: HomeAssistant, entry: ConfigEntry, mac: str) -
     device = bluetooth.async_ble_device_from_address(hass, mac, connectable=True)
     if hub is None or device is None:
         raise NxAddError("intégration non chargée" if hub is None else "aucun proxy Bluetooth connectable ne voit le bridge")
-    # Bridge déjà enregistré puis réinitialisé : il reprend son adresse.
-    others = {a: b for a, b in (entry.data.get(CONF_BRIDGES) or {}).items() if b["mac"] != mac}
-    used = _used_addresses({**entry.data, **entry.options, CONF_BRIDGES: others})
+    used = _used_addresses({**entry.data, **entry.options})
     for attempt in (1, 2):
         try:
             client = await establish_connection(BleakClientWithServiceCache, device, f"nordlux-bridge {mac}",
@@ -476,6 +474,8 @@ class NordluxMeshOptionsFlow(OptionsFlow):
         by_mac = _proxy_entities(self.hass, self.config_entry)
         # Nœuds sans entité lumière (bridge Nordlux, ampoule à l'adresse inconnue) : gardés en tête.
         fixed = [m for m in proxies if m not in by_mac]
+        names = {b["mac"]: f"{b['name']} ({b['mac']})" for b in (self.config_entry.data.get(CONF_BRIDGES) or {}).values()
+                 if b.get("name")}
         if user_input is not None:
             options = dict(self.config_entry.options)
             mac_of = {entity: mac for mac, entity in by_mac.items()}
@@ -492,7 +492,7 @@ class NordluxMeshOptionsFlow(OptionsFlow):
             vol.Required(CONF_KEEP_OPEN, default=self.config_entry.data.get(CONF_KEEP_OPEN, False)): bool,
             vol.Optional(CONF_PROXIES, default=[by_mac[m] for m in proxies if m in by_mac]): EntitySelector(
                 EntitySelectorConfig(include_entities=list(by_mac.values()), multiple=True, **_REORDER)),
-        }), errors=errors, description_placeholders={"fixed": ", ".join(fixed) or "—"})
+        }), errors=errors, description_placeholders={"fixed": ", ".join(names.get(m, m) for m in fixed) or "—"})
 
     # --- Ajout d'une ampoule réinitialisée, sans l'app
     async def async_step_add_light(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -575,11 +575,13 @@ class NordluxMeshOptionsFlow(OptionsFlow):
 
     # --- Ajout d'un bridge Nordlux réinitialisé (réseau sans compte), comme proxy et répéteur
     async def async_step_add_bridge(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        found = _unprovisioned(self.hass)
+        known = {b["mac"] for b in (self.config_entry.data.get(CONF_BRIDGES) or {}).values()}
+        found = {m: v for m, v in _unprovisioned(self.hass).items() if m not in known}
         errors: dict[str, str] = {}
         if user_input is not None and user_input.get(CONF_MAC):
             if user_input[CONF_MAC] in found:
-                self._add = {"mac": user_input[CONF_MAC]}
+                name = (user_input.get(CONF_NAME) or "").strip() or "Bridge Nordlux"
+                self._add = {"mac": user_input[CONF_MAC], "name": name}
                 self._add_task = None
                 return await self.async_step_add_bridge_run()
             errors["base"] = "light_gone"
@@ -590,6 +592,7 @@ class NordluxMeshOptionsFlow(OptionsFlow):
                    for mac, (name, rssi) in sorted(found.items(), key=lambda x: -x[1][1])]
         return self.async_show_form(step_id="add_bridge", errors=errors, data_schema=vol.Schema({
             vol.Required(CONF_MAC, default=options[0]["value"]): SelectSelector(SelectSelectorConfig(options=options)),
+            vol.Required(CONF_NAME, default="Bridge Nordlux"): str,
         }))
 
     async def async_step_add_bridge_run(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -609,8 +612,9 @@ class NordluxMeshOptionsFlow(OptionsFlow):
 
     async def async_step_add_bridge_done(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         r, mac, data = self._add_task.result(), self._add["mac"], self.config_entry.data
-        bridges = {**{a: b for a, b in (data.get(CONF_BRIDGES) or {}).items() if b["mac"] != mac},
-                   f"0x{r['addr']:04X}": {"mac": mac, "elements": r["elements"], "devkey": r["devkey"]}}
+        bridges = {**(data.get(CONF_BRIDGES) or {}),
+                   f"0x{r['addr']:04X}": {"mac": mac, "name": self._add["name"], "elements": r["elements"],
+                                          "devkey": r["devkey"]}}
         if not r["configured"]:
             _LOGGER.warning("Bridge %s (0x%04X) provisionné, mais proxy GATT et relais non confirmés", mac, r["addr"])
         self.hass.config_entries.async_update_entry(self.config_entry, data={**data, CONF_BRIDGES: bridges})
@@ -643,7 +647,8 @@ class NordluxMeshOptionsFlow(OptionsFlow):
                     proxies.remove(bridge["mac"])
                 return self.async_create_entry(data={**self.config_entry.options, CONF_PROXIES: ", ".join(proxies)})
             errors["base"] = "bridge_no_reply"
-        options = [SelectOptionDict(value=a, label=f"{a} · {b['mac']}") for a, b in sorted(bridges.items())]
+        options = [SelectOptionDict(value=a, label=" · ".join(filter(None, (b.get("name"), a, b["mac"]))))
+                   for a, b in sorted(bridges.items())]
         return self.async_show_form(step_id="remove_bridge", errors=errors, data_schema=vol.Schema({
             vol.Required(CONF_MAC, default=options[0]["value"]): SelectSelector(SelectSelectorConfig(options=options)),
             vol.Optional(CONF_FORCE, default=False): bool,
