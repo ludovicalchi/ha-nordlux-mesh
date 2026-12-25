@@ -92,6 +92,12 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
 
     def _set_model(self, code: str | None) -> None:
         """Active la teinte si le modèle (code annoncé ou type nx…6222) a une plage de température."""
+        if (m := model_info(code)) and m[0] == "Candle DIM" and not self._attr_effect_list:
+            # shortcut: essai de l'effet bougie sur une ampoule blanche (D4 type 3, traité par le firmware 27.3 de
+            # la Candle DIM, caché par l'app), à garder ou retirer après l'essai réel.
+            self._attr_supported_features |= LightEntityFeature.EFFECT
+            self._attr_effect_list = ["Candle"]
+            self._attr_effect = EFFECT_OFF
         if self._cct is not None or not (model := model_info(code)) or model[2] >= model[3]:
             return
         self._cct = (model[2], model[3])
@@ -180,6 +186,12 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         if self._rgb and (ATTR_RGB_COLOR in kwargs or ATTR_EFFECT in kwargs):
             await self._turn_on_rgb(kwargs)
+            return
+        if ATTR_EFFECT in kwargs and self._attr_effect_list:
+            candle = kwargs[ATTR_EFFECT] == "Candle"
+            builders = [] if self._attr_is_on else [lambda link: link.nx_on_access()]
+            builders.append(lambda link: nx_effect_access(3, 1 if candle else 0))
+            await self._command(builders, is_on=True, effect="Candle" if candle else EFFECT_OFF)
             return
         brightness = kwargs.get(ATTR_BRIGHTNESS)
         kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN) if self._cct else None
