@@ -208,7 +208,7 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
         elif tone is not None:
             builders.append(lambda link: link.nx_tone_access(tone, transition_ms=transition_ms))
         white = tone is not None and self._rgb
-        # Une commande de luminosité arrête l'effet bougie (vérifié en réel sur la Candle DIM, pas sur l'E27 SMD).
+        # Une commande de luminosité arrête l'effet bougie.
         dimmed = brightness is not None and bool(self._attr_effect_list) and not self._rgb
         await self._command(builders, is_on=True, brightness=brightness,
                             color_temp_kelvin=tone_to_kelvin(tone, *self._cct) if tone is not None and self._cct
