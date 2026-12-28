@@ -48,9 +48,6 @@ EFFECTS = {
     "Violet-pink": (4, 3),
 }
 CANDLE_OFF = nx_effect_access(3, 0)
-# shortcut: essai du type D4 7 (montée si l'ampoule est éteinte, descente si elle est allumée, 6e octet = durée),
-# à retirer après l'essai réel.
-TEST_EFFECTS = {"Fade up": nx_effect_access(7, 1) + b"\x01", "Fade down": nx_effect_access(7, 0) + b"\x01"}
 
 
 def kelvin_to_tone(kelvin: float, low: int, high: int) -> int:
@@ -99,7 +96,7 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
             # Effet bougie (D4 type 3) : traité par le firmware 27.3 de la Candle DIM et de l'E27 SMD, mais l'app ne
             # le propose qu'aux modèles couleur.
             self._attr_supported_features |= LightEntityFeature.EFFECT
-            self._attr_effect_list = ["Candle", *TEST_EFFECTS, EFFECT_OFF]  # « off » : sans lui, l'interface ne peut pas l'arrêter
+            self._attr_effect_list = ["Candle", "Wake-up", EFFECT_OFF]  # « off » : sans lui, l'interface ne peut pas l'arrêter
             self._attr_effect = EFFECT_OFF
         if self._cct is not None or not (model := model_info(code)) or model[2] >= model[3]:
             return
@@ -196,11 +193,16 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
             return
         if ATTR_EFFECT in kwargs and self._attr_effect_list:
             effect = kwargs[ATTR_EFFECT]
-            access = TEST_EFFECTS.get(effect) or nx_effect_access(3, 1 if effect == "Candle" else 0)
-            # « Fade up » n'agit que sur une ampoule éteinte : pas d'allumage avant.
-            builders = [] if self._attr_is_on or effect == "Fade up" else [lambda link: link.nx_on_access()]
-            builders.append(lambda link: access)
-            await self._command(builders, is_on=True, effect=effect if effect in self._attr_effect_list else EFFECT_OFF)
+            if effect == "Wake-up":
+                # Montée progressive (D4 type 7, valeur 1, durée N x 25 s réglée dans number.py) : action ponctuelle,
+                # sans allumage avant, le firmware ne l'applique qu'à une ampoule éteinte.
+                access = nx_effect_access(7, 1) + bytes([self._hub.wake_up_steps.get(self._unicast, 1)])
+                await self._command([lambda link: access], is_on=True, effect=EFFECT_OFF)
+                return
+            candle = effect == "Candle"
+            builders = [] if self._attr_is_on else [lambda link: link.nx_on_access()]
+            builders.append(lambda link: nx_effect_access(3, 1 if candle else 0))
+            await self._command(builders, is_on=True, effect="Candle" if candle else EFFECT_OFF)
             return
         brightness = kwargs.get(ATTR_BRIGHTNESS)
         kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN) if self._cct else None

@@ -201,6 +201,11 @@
         }
       }
     },
+    "number": {
+      "wake_up_duration": {
+        "name": "Durée du réveil"
+      }
+    },
     "update": {
       "firmware": {
         "name": "Firmware"

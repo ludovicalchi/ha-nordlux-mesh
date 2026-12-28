@@ -28,7 +28,7 @@ from .entity import light_meta, newest_version
 from .nxadd import HOUSE_ROOM, area_room, model_info
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.LIGHT, Platform.SENSOR, Platform.UPDATE]
+PLATFORMS = [Platform.LIGHT, Platform.NUMBER, Platform.SENSOR, Platform.UPDATE]
 
 type NordluxConfigEntry = ConfigEntry[NordluxMeshHub]
 

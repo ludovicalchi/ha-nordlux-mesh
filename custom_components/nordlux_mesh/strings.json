@@ -201,6 +201,11 @@
         }
       }
     },
+    "number": {
+      "wake_up_duration": {
+        "name": "Wake-up duration"
+      }
+    },
     "update": {
       "firmware": {
         "name": "Firmware"
