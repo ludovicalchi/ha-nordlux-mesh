@@ -198,7 +198,6 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
                 # appliquée seulement à une ampoule éteinte, donc sans allumage avant. Endormissement (valeur 0) :
                 # passage à 30 % puis extinction en N x 50 s, seulement sur une ampoule allumée.
                 wake = effect == "Wake-up"
-                # Allumage avant l'endormissement d'une ampoule éteinte non testé en réel.
                 builders = [] if wake or self._attr_is_on else [lambda link: link.nx_on_access()]
                 access = nx_effect_access(7, int(wake)) + bytes([self._hub.fade_steps.get((effect, self._unicast), 1)])
                 builders.append(lambda link: access)
