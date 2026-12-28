@@ -12,7 +12,7 @@ Teinte (ampoules à blanc réglable, d'après le modèle : plage de température
 de 1 à 100 % (température 801 à 900), convertie ici linéairement en kelvins sur la plage du modèle. Une
 luminosité seule garde la teinte (température 901), une teinte seule garde la luminosité (lightness 101),
 comme l'app. Ampoule à teinte fixe ou modèle inconnu : luminosité seule.
-Couleur (modèles « Colour ») : message constructeur de l'app, suivi d'un Light CTL Set qui confirme l'envoi
+Couleur (modèles « Colour » et STRIP) : message constructeur de l'app, suivi d'un Light CTL Set qui confirme l'envoi
 (« allumer » si l'ampoule était éteinte : une Globe éteinte garde la couleur sans s'allumer). L'état lu ne dit
 rien de la couleur ni des effets : ils restent ceux envoyés en dernier par Home Assistant.
 `assumed_state` n'est pas utilisé, pour que Home Assistant affiche un interrupteur standard.
@@ -23,7 +23,7 @@ import time
 from typing import Any
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS, ATTR_COLOR_MODE, ATTR_COLOR_TEMP_KELVIN, ATTR_EFFECT, ATTR_RGB_COLOR, ATTR_TRANSITION,
+    ATTR_BRIGHTNESS, ATTR_COLOR_MODE, ATTR_COLOR_TEMP_KELVIN, ATTR_EFFECT, ATTR_RGB_COLOR, ATTR_TRANSITION, ATTR_WHITE,
     EFFECT_OFF, ColorMode, LightEntity, LightEntityFeature,
 )
 from homeassistant.const import STATE_ON
@@ -37,7 +37,7 @@ from .const import CONF_DEVICES
 from .entity import light_device_info, light_meta, registry_device
 from .hub import NordluxMeshHub, entry_value, parse_devices
 from .mesh import nx_effect_access, nx_rgb_access
-from .nxadd import model_info
+from .nxadd import COLOUR_MODELS, FADE_STEPS, model_info
 
 DEFAULT_TRANSITION_MS = 400  # valeur utilisée par l'app
 # Effets des ampoules couleur : (type, valeur) du message d'effet de l'app. Seuls la bougie, l'arc-en-ciel et
@@ -92,22 +92,26 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
         self._rgb = False  # ampoule couleur
 
     def _set_model(self, code: str | None) -> None:
-        """Active la teinte si le modèle (code annoncé ou type nx…6222) a une plage de température."""
-        if (m := model_info(code)) and m[0] in ("Candle DIM", "E27 SMD") and not self._attr_effect_list:
-            # Effet bougie (D4 type 3) : traité par le firmware 27.3 de la Candle DIM et de l'E27 SMD, mais l'app ne
-            # le propose qu'aux modèles couleur.
+        """Teinte, couleur et effets selon le modèle (code annoncé ou type nx…6222)."""
+        if not (model := model_info(code)):
+            return
+        if model[0] in FADE_STEPS and model[0] not in COLOUR_MODELS and not self._attr_effect_list:
+            # Effet bougie (D4 type 3) : traité par le firmware 27.3 des blanches, mais l'app ne le propose qu'aux
+            # modèles couleur. Testé en réel sur la Candle DIM et l'E27 SMD seulement.
             self._attr_supported_features |= LightEntityFeature.EFFECT
             self._attr_effect_list = ["Candle", *FADES, EFFECT_OFF]  # « off » : sans lui, l'interface ne peut pas l'arrêter
             self._attr_effect = EFFECT_OFF
-        if self._cct is not None or not (model := model_info(code)) or model[2] >= model[3]:
-            return
-        self._cct = (model[2], model[3])
-        self._attr_supported_color_modes = {ColorMode.COLOR_TEMP}
-        self._attr_color_mode = ColorMode.COLOR_TEMP
-        self._attr_min_color_temp_kelvin, self._attr_max_color_temp_kelvin = self._cct
-        if "Colour" in model[0]:
+        if self._cct is None and model[2] < model[3]:
+            self._cct = (model[2], model[3])
+            self._attr_supported_color_modes = {ColorMode.COLOR_TEMP}
+            self._attr_color_mode = ColorMode.COLOR_TEMP
+            self._attr_min_color_temp_kelvin, self._attr_max_color_temp_kelvin = self._cct
+        if model[0] in COLOUR_MODELS and not self._rgb:
             self._rgb = True
-            self._attr_supported_color_modes = {ColorMode.COLOR_TEMP, ColorMode.RGB}
+            # Blanc fixe (STRIP) : mode « blanc » de Home Assistant à la place de la teinte.
+            white = ColorMode.COLOR_TEMP if self._cct else ColorMode.WHITE
+            self._attr_supported_color_modes = {white, ColorMode.RGB}
+            self._attr_color_mode = white
             self._attr_supported_features |= LightEntityFeature.EFFECT
             self._attr_effect_list = [*EFFECTS, *FADES]
             self._attr_effect = EFFECT_OFF
@@ -199,7 +203,7 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
             builders.append(lambda link: access)
             await self._command(builders, is_on=True, effect=EFFECT_OFF)
             return
-        if self._rgb and (ATTR_RGB_COLOR in kwargs or ATTR_EFFECT in kwargs):
+        if self._rgb and (ATTR_RGB_COLOR in kwargs or ATTR_EFFECT in kwargs or ATTR_WHITE in kwargs):
             await self._turn_on_rgb(kwargs)
             return
         if ATTR_EFFECT in kwargs and self._attr_effect_list:
@@ -233,7 +237,7 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
     async def _turn_on_rgb(self, kwargs: dict[str, Any]) -> None:
         """Couleur ou effet. La couleur part avant « allumer » (une Globe éteinte la garde sans s'allumer) ou
         avant la luminosité seule, qui la garde : ce Light CTL Set final confirme l'envoi."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
+        brightness = kwargs.get(ATTR_BRIGHTNESS, kwargs.get(ATTR_WHITE))
         pct = max(1, round((brightness or self._attr_brightness or 255) * 100 / 255))
         builders: list = []
         if (effect := kwargs.get(ATTR_EFFECT)) in EFFECTS:
@@ -245,13 +249,15 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
             return
         if self._attr_effect == "Candle":
             builders.append(lambda link: CANDLE_OFF)
-        if ATTR_RGB_COLOR not in kwargs and self._attr_color_mode != ColorMode.RGB:
-            # Effet arrêté en blanc : la teinte en cours est renvoyée, ce qui arrête aussi un cycle.
-            tone = kelvin_to_tone(self._attr_color_temp_kelvin or self._cct[1], *self._cct) if self._cct else None
+        if ATTR_WHITE in kwargs or ATTR_RGB_COLOR not in kwargs and self._attr_color_mode != ColorMode.RGB:
+            # Effet arrêté en blanc : la teinte en cours est renvoyée, ce qui arrête aussi un cycle. Blanc fixe
+            # (STRIP) : teinte 100 %, comme le curseur de l'app à son maximum (non testé en réel).
+            tone = kelvin_to_tone(self._attr_color_temp_kelvin or self._cct[1], *self._cct) if self._cct else 100
             if not self._attr_is_on:
                 builders.append(lambda link: link.nx_on_access())
             builders.append(lambda link: link.nx_brightness_access(pct, tone))
-            await self._command(builders, is_on=True, brightness=brightness, effect=EFFECT_OFF)
+            await self._command(builders, is_on=True, brightness=brightness, effect=EFFECT_OFF,
+                                color_mode=None if self._cct else ColorMode.WHITE)
             return
         r, g, b = kwargs.get(ATTR_RGB_COLOR) or self._attr_rgb_color or (255, 255, 255)
         color = nx_rgb_access(r, g, b, pct)
