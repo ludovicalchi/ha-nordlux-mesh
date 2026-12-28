@@ -48,12 +48,6 @@ EFFECTS = {
     "Violet-pink": (4, 3),
 }
 CANDLE_OFF = nx_effect_access(3, 0)
-# shortcut: effets d'essai sur l'E27 SMD (bougie et types D4 4, 6, 7, sans firmware pour savoir lesquels elle
-# traite), à retirer après l'essai réel.
-TEST_EFFECTS = {
-    "Rainbow": nx_effect_access(4, 255), "Breath": nx_effect_access(6, 1) + b"\x01",
-    "Fade up": nx_effect_access(7, 1) + b"\x01", "Fade down": nx_effect_access(7, 0) + b"\x01",
-}
 
 
 def kelvin_to_tone(kelvin: float, low: int, high: int) -> int:
@@ -99,10 +93,10 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
     def _set_model(self, code: str | None) -> None:
         """Active la teinte si le modèle (code annoncé ou type nx…6222) a une plage de température."""
         if (m := model_info(code)) and m[0] in ("Candle DIM", "E27 SMD") and not self._attr_effect_list:
-            # Effet bougie (D4 type 3) : traité par le firmware 27.3 de la Candle DIM, mais l'app ne le propose
-            # qu'aux modèles couleur.
+            # Effet bougie (D4 type 3) : traité par le firmware 27.3 de la Candle DIM et de l'E27 SMD, mais l'app ne
+            # le propose qu'aux modèles couleur.
             self._attr_supported_features |= LightEntityFeature.EFFECT
-            self._attr_effect_list = ["Candle", *(TEST_EFFECTS if m[0] == "E27 SMD" else ())]
+            self._attr_effect_list = ["Candle"]
             self._attr_effect = EFFECT_OFF
         if self._cct is not None or not (model := model_info(code)) or model[2] >= model[3]:
             return
@@ -194,11 +188,10 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
             await self._turn_on_rgb(kwargs)
             return
         if ATTR_EFFECT in kwargs and self._attr_effect_list:
-            effect = kwargs[ATTR_EFFECT]
-            access = TEST_EFFECTS.get(effect) or nx_effect_access(3, 1 if effect == "Candle" else 0)
+            candle = kwargs[ATTR_EFFECT] == "Candle"
             builders = [] if self._attr_is_on else [lambda link: link.nx_on_access()]
-            builders.append(lambda link: access)
-            await self._command(builders, is_on=True, effect=effect if effect in self._attr_effect_list else EFFECT_OFF)
+            builders.append(lambda link: nx_effect_access(3, 1 if candle else 0))
+            await self._command(builders, is_on=True, effect="Candle" if candle else EFFECT_OFF)
             return
         brightness = kwargs.get(ATTR_BRIGHTNESS)
         kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN) if self._cct else None
@@ -215,7 +208,7 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
         elif tone is not None:
             builders.append(lambda link: link.nx_tone_access(tone, transition_ms=transition_ms))
         white = tone is not None and self._rgb
-        # La Candle DIM arrête l'effet bougie à une commande de luminosité (vérifié en réel).
+        # Une commande de luminosité arrête l'effet bougie (vérifié en réel sur la Candle DIM, pas sur l'E27 SMD).
         dimmed = brightness is not None and bool(self._attr_effect_list) and not self._rgb
         await self._command(builders, is_on=True, brightness=brightness,
                             color_temp_kelvin=tone_to_kelvin(tone, *self._cct) if tone is not None and self._cct
