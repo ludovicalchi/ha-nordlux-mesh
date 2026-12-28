@@ -152,6 +152,10 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
             self.async_write_ha_state()
             return
         pct = data.get("lightness", {}).get(self._unicast)
+        # L'extinction et la coupure de courant (ampoule muette) arrêtent l'effet bougie.
+        if self._attr_effect_list and not self._rgb and (
+                pct == 0 or not self._attr_extra_state_attributes["responding"]):
+            self._attr_effect = EFFECT_OFF
         if pct is not None:
             self._attr_is_on = pct > 0
             if pct > 0:
@@ -247,4 +251,5 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
                             color_mode=ColorMode.RGB, effect=EFFECT_OFF)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self._command([lambda link: link.nx_off_access()], is_on=False)
+        await self._command([lambda link: link.nx_off_access()], is_on=False,
+                            effect=EFFECT_OFF if self._attr_effect_list and not self._rgb else None)
