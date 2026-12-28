@@ -96,7 +96,7 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
             # Effet bougie (D4 type 3) : traité par le firmware 27.3 de la Candle DIM et de l'E27 SMD, mais l'app ne
             # le propose qu'aux modèles couleur.
             self._attr_supported_features |= LightEntityFeature.EFFECT
-            self._attr_effect_list = ["Candle"]
+            self._attr_effect_list = ["Candle", EFFECT_OFF]  # « off » : sans lui, l'interface ne peut pas l'arrêter
             self._attr_effect = EFFECT_OFF
         if self._cct is not None or not (model := model_info(code)) or model[2] >= model[3]:
             return
