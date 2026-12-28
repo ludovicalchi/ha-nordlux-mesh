@@ -297,7 +297,7 @@ class NordluxMeshHub:
         self.coordinator: Any = None  # DataUpdateCoordinator de l'état réel, créé dans __init__.py
         self.last_seen: dict[int, Any] = {}  # adresse unicast -> datetime de la dernière réponse
         self.on_replies: Callable[[set[int]], None] | None = None  # ampoules ayant répondu à une commande
-        self.wake_up_steps: dict[int, int] = {}  # adresse unicast -> durée du réveil (N x 25 s), number.py
+        self.fade_steps: dict[tuple[str, int], int] = {}  # (effet, adresse unicast) -> durée N, number.py
         self.ota_running: set[int] = set()  # ampoules en cours de flashage (pas d'alerte « mode mise à jour »)
         # Commandes regroupées (async_command) ; seule la plus récente de chaque ampoule est envoyée.
         self._pending: list[_Command] = []

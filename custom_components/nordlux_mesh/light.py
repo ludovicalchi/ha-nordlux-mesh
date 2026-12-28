@@ -96,7 +96,7 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
             # Effet bougie (D4 type 3) : traité par le firmware 27.3 de la Candle DIM et de l'E27 SMD, mais l'app ne
             # le propose qu'aux modèles couleur.
             self._attr_supported_features |= LightEntityFeature.EFFECT
-            self._attr_effect_list = ["Candle", "Wake-up", EFFECT_OFF]  # « off » : sans lui, l'interface ne peut pas l'arrêter
+            self._attr_effect_list = ["Candle", "Wake-up", "Sleep", EFFECT_OFF]  # « off » : sans lui, l'interface ne peut pas l'arrêter
             self._attr_effect = EFFECT_OFF
         if self._cct is not None or not (model := model_info(code)) or model[2] >= model[3]:
             return
@@ -193,11 +193,16 @@ class NordluxLight(CoordinatorEntity, RestoreEntity, LightEntity):
             return
         if ATTR_EFFECT in kwargs and self._attr_effect_list:
             effect = kwargs[ATTR_EFFECT]
-            if effect == "Wake-up":
-                # Montée progressive (D4 type 7, valeur 1, durée N x 25 s réglée dans number.py) : action ponctuelle,
-                # sans allumage avant, le firmware ne l'applique qu'à une ampoule éteinte.
-                access = nx_effect_access(7, 1) + bytes([self._hub.wake_up_steps.get(self._unicast, 1)])
-                await self._command([lambda link: access], is_on=True, effect=EFFECT_OFF)
+            if effect in ("Wake-up", "Sleep"):
+                # D4 type 7, durée N réglée dans number.py, action ponctuelle. Réveil (valeur 1) : montée en N x 25 s,
+                # appliquée seulement à une ampoule éteinte, donc sans allumage avant. Endormissement (valeur 0) :
+                # passage à 30 % puis extinction en N x 50 s, seulement sur une ampoule allumée.
+                wake = effect == "Wake-up"
+                # Allumage avant l'endormissement d'une ampoule éteinte non testé en réel.
+                builders = [] if wake or self._attr_is_on else [lambda link: link.nx_on_access()]
+                access = nx_effect_access(7, int(wake)) + bytes([self._hub.fade_steps.get((effect, self._unicast), 1)])
+                builders.append(lambda link: access)
+                await self._command(builders, is_on=True, effect=EFFECT_OFF)
                 return
             candle = effect == "Candle"
             builders = [] if self._attr_is_on else [lambda link: link.nx_on_access()]
