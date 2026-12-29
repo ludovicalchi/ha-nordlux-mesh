@@ -48,11 +48,13 @@ Le firmware de tous ces modèles traite les effets comme celui de la Candle DIM.
 
 | Modèle | Type | Effets du firmware | Pas de durée du type 7 | Proposés par l'intégration | Testé en réel |
 |---|---|---|---|---|---|
-| A60 Colour | `nx00706222` | 1, 2, 3, 4, 7 | 5 s / 10 s | bougie, arc-en-ciel + 7 cycles, réveil, endormissement | non |
-| E27 Globe 95 Colour | `nx00716222` | 1, 2, 3, 4, 7 | 5 s / 10 s | idem | bougie, arc-en-ciel et rouge-orange vus en réel par [dam57950](https://github.com/dam57950), pas avec l'intégration |
-| GU10 Colour | `nx00726222` | 1, 2, 3, 4, 7 | 5 s / 10 s | idem | non |
-| DON Downlight Colour | `nx00736222` | 1, 2, 3, 4, 7 | 5 s / 10 s | idem | non |
-| STRIP | `nx00746222` | 1, 2, 3, 4, 7 | 5 s / 10 s | couleur, mode « blanc », bougie, arc-en-ciel + 7 cycles, réveil, endormissement | non |
+| A60 Colour | `nx00706222` | 1, 2, 3, 4, 7 | 25 s / 50 s | bougie, arc-en-ciel + 7 cycles, réveil, endormissement | non |
+| E27 Globe 95 Colour | `nx00716222` | 1, 2, 3, 4, 7 | 25 s / 50 s | idem | bougie, arc-en-ciel et rouge-orange vus en réel par [dam57950](https://github.com/dam57950), pas avec l'intégration |
+| GU10 Colour | `nx00726222` | 1, 2, 3, 4, 7 | 25 s / 50 s | idem | non |
+| DON Downlight Colour | `nx00736222` | 1, 2, 3, 4, 7 | 25 s / 50 s | idem | non |
+| STRIP | `nx00746222` | 1, 2, 3, 4, 7 | 25 s / 50 s | couleur, mode « blanc », bougie, arc-en-ciel + 7 cycles, réveil, endormissement | non |
+
+Le firmware couleur divise le nombre de pas du type 7 par 5, mais sa minuterie de fondu avance toutes les 5 ms, au lieu de 1 ms sur les ampoules blanches : les durées sont les mêmes. Il en va de même pour la durée de transition du message `D2` : la durée réelle vaut le cinquième de la valeur envoyée (400 ms envoyées, environ 80 ms de fondu). Non testé en réel.
 
 Les types 5 et 6 sont ignorés. Le type 4 accepte n'importe quel masque de 1 à 255 ; l'intégration propose les 8 de l'app.
 
