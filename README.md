@@ -4,7 +4,7 @@ Intégration Home Assistant pour piloter **localement**, sans le cloud Nordlux, 
 
 ## Fonctionnalités
 
-- Une entité `light` par ampoule : marche/arrêt, luminosité (avec transition) et, pour les modèles à blanc réglable, teinte (température de couleur), pour les modèles « Colour » et la STRIP, couleur et effets, pour les autres ampoules PHY6222, effet bougie, réveil et endormissement progressifs, avec relecture périodique de l'état réel.
+- Une entité `light` par ampoule : marche/arrêt, luminosité (avec transition) et, pour les modèles à blanc réglable, teinte (température de couleur), pour les modèles « Colour » et la STRIP, couleur et effets, pour les autres ampoules PHY6222, effet bougie, réveil et endormissement progressifs, avec relecture périodique de l'état réel. Effets de chaque modèle : [docs/effets.md](docs/effets.md).
 - Connexion au réseau mesh via le Bluetooth de Home Assistant : adaptateur local ou **proxy Bluetooth ESPHome** en mode actif.
 - Configuration automatique depuis le compte Nordlux (clés, ampoules et proxys), ou nouveau réseau sans compte, créé par Home Assistant.
 - Ajout d'une ampoule réinitialisée directement depuis Home Assistant, sans l'app Nordlux, et suppression avec réinitialisation à distance.
