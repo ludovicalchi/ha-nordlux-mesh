@@ -44,11 +44,12 @@ PHY_MODELS: dict[str, tuple[str, str, int, int]] = {
 # Modèles couleur : messages D1/D2 et effets des ampoules couleur (STRIP : bande RGB + blanc fixe, build « rgbcw »).
 COLOUR_MODELS = ("A60 Colour", "E27 Globe 95 Colour", "GU10 Colour", "DON Downlight Colour", "STRIP")
 # Réveil et endormissement (D4 type 7) : pas de la durée N en secondes (montée, descente), d'après les firmwares
-# 27.3 ; les blanches ont aussi la bougie (même gestionnaire D4 que la Candle DIM).
+# 27.3 ; les blanches ont aussi la bougie (même gestionnaire D4 que la Candle DIM). Les firmwares couleur divisent
+# le nombre de pas par 5, mais leur minuterie de fondu tourne à 5 ms au lieu de 1 ms : mêmes durées (non testé en réel).
 FADE_STEPS = dict.fromkeys(
     ("Candle DIM", "E27 SMD", "E27 DIM", "GU10 Plastic", "GU10 DIM", "GU10 Glass", "E14 Candle", "E14 Globe", "LANDON",
-     "E27 A60 Filament", "E27 Globe Filament", "E27 Giant 95", "E27 Decorative", "Spot"), (25, 50)) | {
-    "OJA": (30, 60)} | dict.fromkeys(COLOUR_MODELS, (5, 10))
+     "E27 A60 Filament", "E27 Globe Filament", "E27 Giant 95", "E27 Decorative", "Spot", *COLOUR_MODELS), (25, 50)) | {
+    "OJA": (30, 60)}
 
 
 def model_info(code_or_beacon: str | None) -> tuple[str, str, int, int] | None:
