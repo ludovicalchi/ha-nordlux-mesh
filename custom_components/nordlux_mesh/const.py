@@ -41,6 +41,9 @@ READ_RETRIES = 1
 # repart de cette borne au démarrage, pour ne jamais réutiliser un SEQ après un redémarrage.
 SEQ_BLOCK = 64
 SEQ_MAX = 0xFFFFFF  # 3 octets ; au-delà, il faut une autre adresse source (ou un nouvel IV index)
+# Passage automatique à une autre adresse source de SRC_RANGE quand le compteur atteint ce seuil.
+SEQ_SWITCH = SEQ_MAX + 1 - 0x10000
+SRC_RANGE = range(0x7F10, 0x8000)
 # Lecture de l'état réel des ampoules (Light CTL Get) : intervalle, et délai après le démarrage
 # (laisse le temps aux proxys Bluetooth d'être découverts). Chaque lecture ouvre une connexion au proxy.
 STATE_POLL_S = 120

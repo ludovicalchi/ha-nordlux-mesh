@@ -22,9 +22,9 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import STORAGE_DIR, Store
 
 from .const import (
-    BATCH_WINDOW_S, COMMAND_RETRIES, CONF_APPKEY, CONF_KEEP_OPEN, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY,
-    CONF_PROXIES, CONF_SRC, DOMAIN, GROUP_MAX_TRANSITION_S, GROUP_SETTLE_S, IDLE_DISCONNECT_S, PROXY_FRESH_S, READ_RETRIES,
-    SEQ_BLOCK, SEQ_MAX, STORAGE_VERSION,
+    BATCH_WINDOW_S, COMMAND_RETRIES, CONF_APPKEY, CONF_BRIDGES, CONF_KEEP_OPEN, CONF_DEVICES, CONF_IV_INDEX, CONF_META, CONF_NETKEY,
+    CONF_PROXIES, CONF_SRC, DEFAULT_SRC, DOMAIN, GROUP_MAX_TRANSITION_S, GROUP_SETTLE_S, IDLE_DISCONNECT_S, PROXY_FRESH_S, READ_RETRIES,
+    SEQ_BLOCK, SEQ_MAX, SEQ_SWITCH, SRC_RANGE, STORAGE_VERSION,
 )
 from .mesh import (
     NX_TEMP_ON, OP_CTL_GET, OP_CTL_SET, OP_CTL_STATUS, OP_NX_RGB, PROXY_SERVICE, MeshNetwork, NoReplyError, ProxyLink,
@@ -307,6 +307,7 @@ class NordluxMeshHub:
         self._latest: dict[int, int] = {}
         self._acks: set[int] = set()  # ampoules ayant déjà répondu à un 825e
         self._unack: set[int] = set()  # ampoules qui n'obéissent qu'au 825f (E27 Decorative fw 7, issue #1)
+        self._src_switching = False  # passage à une autre adresse source demandé (_switch_src)
 
     async def async_setup(self) -> None:
         src = int(entry_value(self.entry, CONF_SRC))
@@ -372,8 +373,30 @@ class NordluxMeshHub:
                     "source libre dans les options de l'intégration")
             self._hwm = min(self._seq + needed + SEQ_BLOCK, SEQ_MAX + 1)
             self._hwm_by_src[str(self.net.src)] = self._hwm
+            if self._hwm > SEQ_SWITCH:
+                self._switch_src()
             # seq_hwm : borne de l'adresse en cours, lue par une version antérieure en cas de retour en arrière.
             await self._store.async_save({"seq": self._hwm_by_src, "seq_hwm": self._hwm, "iv_index": self._iv_base})
+
+    def _switch_src(self) -> None:
+        """Compteur SEQ bientôt épuisé : première adresse source libre de SRC_RANGE, jamais utilisée par cette
+        entrée, enregistrée dans les options. Le rechargement qui suit repart de son propre compteur."""
+        if self._src_switching:
+            return
+        self._src_switching = True  # une seule tentative par chargement
+        used = self.all_lights() | {int(k) for k in self._hwm_by_src}
+        # Adresses sources des autres entrées : deux entrées du même réseau ne doivent pas prendre la même.
+        used |= {int(entry_value(e, CONF_SRC, DEFAULT_SRC)) for e in self.hass.config_entries.async_entries(DOMAIN)}
+        for a, b in (entry_value(self.entry, CONF_BRIDGES, {}) or {}).items():
+            used.update(range(int(a, 16), int(a, 16) + b["elements"]))
+        if (new := next((a for a in SRC_RANGE if a not in used), None)) is None:
+            _LOGGER.warning("Compteur SEQ de 0x%04X bientôt épuisé, et plus d'adresse source libre", self.net.src)
+            return
+        _LOGGER.warning("Compteur SEQ de 0x%04X bientôt épuisé : passage à l'adresse source 0x%04X",
+                        self.net.src, new)
+        # shortcut: le rechargement peut interrompre une commande en cours (une fois tous les quelques mois ou
+        # années) ; à reporter au repos du lien si cela gêne.
+        self.hass.config_entries.async_update_entry(self.entry, options={**self.entry.options, CONF_SRC: new})
 
     async def _connect(self):
         errors = []
